@@ -1,19 +1,26 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { Eye, FileSpreadsheet, Receipt, Wallet, Package, TrendingUp } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowDown, ArrowUp, ArrowUpDown, Download, Eye, FileSpreadsheet, Search, X } from "lucide-react";
 import { DataTable } from "@/components/shared/DataTable";
 import { Pagination } from "@/components/ui/Pagination";
 import { Modal } from "@/components/ui/Modal";
-import { StatCard } from "@/features/admin/components/StatCard";
+import { OrderStatusBadge } from "@/components/shared/OrderStatusBadge";
+import { TransactionAnalyticsPanel } from "@/features/admin/components/TransactionAnalyticsPanel";
 import { TransactionDetailView } from "@/features/admin/components/TransactionDetailView";
 import {
   transactionReportService,
+  CSV_EXPORT_MAX_ROWS,
+  CSV_SELECTED_MAX_IDS,
   TransactionReportFilterType,
-  TransactionReportSummary,
+  TransactionReportListParams,
   TransactionReportMeta,
+  TransactionSortBy,
+  TransactionSortDir,
+  TransactionStatusGroup,
 } from "@/services/transactionReportService";
 import { useToastStore } from "@/stores/toastStore";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { getApiErrorMessage } from "@/lib/apiTypes";
 import { formatCurrency } from "@/utils/formatCurrency";
 import { formatDate } from "@/utils/formatDate";
@@ -22,87 +29,176 @@ import { Order } from "@/types/user";
 
 const PAGE_SIZE = 10;
 
-
-
-const EMPTY_SUMMARY: TransactionReportSummary = {
-  totalTransaksi: 0,
-  totalPendapatan: 0,
-  totalProdukTerjual: 0,
-  rataRataNilaiTransaksi: 0,
-};
+const STATUS_GROUP_OPTIONS: { value: TransactionStatusGroup; label: string }[] = [
+  { value: "paid", label: "Berhasil Dibayar" },
+  { value: "pending", label: "Menunggu Pembayaran" },
+  { value: "failed", label: "Gagal / Dibatalkan" },
+  { value: "refund", label: "Refund" },
+  { value: "all", label: "Semua Status" },
+];
 
 /**
  * UPDATE — Halaman Laporan Transaksi & Export Excel (Admin).
  *
- * Pusat laporan transaksi yang pembayarannya SUDAH BERHASIL (Sudah Dibayar/Settlement
- * s.d. Selesai — lihat backend/src/repositories/dashboardRepository.js:PAID_ORDER_STATUSES,
- * dipakai ulang oleh transactionReportRepository supaya definisi "sudah dibayar" sama
- * persis dengan Pendapatan Dashboard Admin). Berbeda dari halaman Pesanan
- * (OrderManagementView) yang menampilkan SELURUH status pesanan untuk dikelola admin.
+ * Secara bawaan menampilkan transaksi yang pembayarannya SUDAH BERHASIL (Sudah Dibayar s.d.
+ * Selesai — daftar status yang sama dengan Pendapatan Dashboard Admin, lihat
+ * backend/src/repositories/dashboardRepository.js:PAID_ORDER_STATUSES).
  *
- * Filter tanggal, tabel, dan ringkasan seluruhnya dihitung backend (server-side
- * pagination lewat `.range()`) — halaman ini TIDAK PERNAH memuat seluruh transaksi
- * sekaligus ke frontend, sesuai poin "Performa" pada dokumen permintaan.
+ * UPDATE 07:
+ *  - Search (ID/nomor transaksi, nama/email/HP pelanggan) — server-side + debounce 400 ms.
+ *  - Filter status (kelompok) & sorting (tanggal/total) — server-side, bersama filter tanggal & pagination.
+ *  - Checkbox per baris + Ekspor CSV: "terpilih (halaman ini)" vs "seluruh hasil filter".
+ *  - Area analitik tiga mode (Statistik / Diagram / Distribusi) menggantikan empat kartu ringkasan lama.
+ *
+ * Tabel, analitik, dan ekspor memakai filter tanggal yang SAMA. Seluruh data dihitung backend
+ * (server-side pagination) — halaman ini tidak pernah memuat seluruh transaksi ke frontend.
  */
 export function TransactionReportView() {
-  const [orders, setOrders] = useState<Order[]>([]);
-  const [meta, setMeta] = useState<TransactionReportMeta>({ page: 1, limit: PAGE_SIZE, total: 0, totalPages: 0 });
-  const [summary, setSummary] = useState<TransactionReportSummary>(EMPTY_SUMMARY);
-  const [isLoading, setIsLoading] = useState(true);
   const showToast = useToastStore((s) => s.showToast);
 
+  // --- filter ---
   const [filterType, setFilterType] = useState<TransactionReportFilterType>("");
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
-  const [page, setPage] = useState(1);
+  const [searchInput, setSearchInput] = useState("");
+  const search = useDebouncedValue(searchInput, 400).trim();
+  const [statusGroup, setStatusGroup] = useState<TransactionStatusGroup>("paid");
+  const [sortBy, setSortBy] = useState<TransactionSortBy>("tanggal");
+  const [sortDir, setSortDir] = useState<TransactionSortDir>("desc");
+
+  const dateFilters = useMemo(
+    () => ({
+      filterType,
+      startDate: filterType === "range" ? startDate : undefined,
+      endDate: filterType === "range" ? endDate : undefined,
+    }),
+    [filterType, startDate, endDate]
+  );
+  const listFilters: TransactionReportListParams = useMemo(
+    () => ({ ...dateFilters, search: search || undefined, statusGroup, sortBy, sortDir }),
+    [dateFilters, search, statusGroup, sortBy, sortDir]
+  );
+  const filterKey = JSON.stringify(listFilters);
+
+  // Halaman otomatis kembali ke 1 saat filter berubah, TANPA fetch ganda: nomor halaman
+  // "milik" filterKey tertentu; filterKey baru -> halaman dianggap 1.
+  const [pageState, setPageState] = useState({ key: filterKey, page: 1 });
+  const page = pageState.key === filterKey ? pageState.page : 1;
+  const setPage = (p: number) => setPageState({ key: filterKey, page: p });
+
+  // --- data ---
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [meta, setMeta] = useState<TransactionReportMeta>({ page: 1, limit: PAGE_SIZE, total: 0, totalPages: 0, searchTruncated: false });
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+  const requestId = useRef(0);
+
+  // --- seleksi & ekspor ---
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [exporting, setExporting] = useState<"selected" | "filtered" | null>(null);
 
   const [detailOrder, setDetailOrder] = useState<Order | null>(null);
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
 
-  const filters = {
-    filterType,
-    startDate: filterType === "range" ? startDate : undefined,
-    endDate: filterType === "range" ? endDate : undefined,
-  };
+  // Filter Rentang Tanggal butuh kelengkapan input sebelum request dikirim (sinkron dengan validasi backend).
+  const canFetch = filterType !== "range" || Boolean(startDate && endDate);
 
-  // Filter Rentang Tanggal butuh kelengkapan input tertentu
-  // sebelum request dikirim (sinkron dengan validasi backend) — supaya tidak spam
-  // request 422 saat admin baru memilih filter tapi belum mengisi field pendukungnya.
-  const isFilterReady =
-    filterType !== "range" || Boolean(startDate && endDate);
-  const canFetch = isFilterReady;
-
-  async function fetchReport() {
+  useEffect(() => {
     if (!canFetch) return;
+    const id = ++requestId.current;
     setIsLoading(true);
-    try {
-      const result = await transactionReportService.getReport(filters, page, PAGE_SIZE);
-      setOrders(result.data);
-      setMeta(result.meta);
-      setSummary(result.summary);
-    } catch (err) {
-      showToast(getApiErrorMessage(err, "Gagal memuat laporan transaksi"), "error");
-    } finally {
-      setIsLoading(false);
+    setLoadError(null);
+    transactionReportService
+      .getReport(listFilters, page, PAGE_SIZE)
+      .then((result) => {
+        if (id !== requestId.current) return; // respons usang (filter sudah berubah lagi)
+        setOrders(result.data);
+        setMeta(result.meta);
+      })
+      .catch((err) => {
+        if (id !== requestId.current) return;
+        const message = getApiErrorMessage(err, "Gagal memuat laporan transaksi");
+        setOrders([]);
+        setMeta((m) => ({ ...m, total: 0, totalPages: 0, searchTruncated: false }));
+        setLoadError(message);
+        showToast(message, "error");
+      })
+      .finally(() => {
+        if (id === requestId.current) setIsLoading(false);
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filterKey, page, canFetch, reloadKey]);
+
+  // Pilihan hanya berlaku untuk halaman yang sedang tampil: dikosongkan saat halaman/filter/search/sort berubah.
+  useEffect(() => {
+    setSelectedIds(new Set());
+  }, [filterKey, page, reloadKey]);
+
+  const pageIds = orders.map((o) => o.id);
+  const selectedCount = selectedIds.size;
+  const allPageSelected = pageIds.length > 0 && pageIds.every((id) => selectedIds.has(id));
+  const somePageSelected = selectedCount > 0 && !allPageSelected;
+  const headerCheckboxRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (headerCheckboxRef.current) headerCheckboxRef.current.indeterminate = somePageSelected;
+  }, [somePageSelected]);
+
+  function toggleRow(id: string) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function togglePage() {
+    setSelectedIds(allPageSelected ? new Set() : new Set(pageIds));
+  }
+
+  function toggleSort(column: TransactionSortBy) {
+    if (sortBy === column) {
+      setSortDir((d) => (d === "desc" ? "asc" : "desc"));
+    } else {
+      setSortBy(column);
+      setSortDir("desc");
     }
   }
 
-  useEffect(() => {
-    fetchReport();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filterType, startDate, endDate, page]);
+  function resetAll() {
+    setStartDate("");
+    setEndDate("");
+    setFilterType("");
+    setSearchInput("");
+    setStatusGroup("paid");
+    setSortBy("tanggal");
+    setSortDir("desc");
+  }
 
-  // Reset ke halaman 1 setiap kali filter (bukan halaman itu sendiri) berubah.
-  useEffect(() => {
-    setPage(1);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filterType, startDate, endDate]);
+  async function handleCsvExport(mode: "selected" | "filtered") {
+    setExporting(mode);
+    try {
+      if (mode === "selected") {
+        const ids = [...selectedIds];
+        await transactionReportService.exportCsv({ mode: "selected", ids });
+        showToast(`${ids.length} transaksi terpilih diekspor ke CSV`);
+      } else {
+        await transactionReportService.exportCsv({ mode: "filtered", filters: listFilters });
+        showToast(`${meta.total} transaksi (seluruh hasil filter) diekspor ke CSV`);
+      }
+    } catch (err) {
+      showToast(getApiErrorMessage(err, "Gagal mengekspor CSV"), "error");
+    } finally {
+      setExporting(null);
+    }
+  }
 
   async function handleExport(scope: "filtered" | "all") {
     setIsExporting(true);
     try {
-      await transactionReportService.exportExcel(filters, scope);
+      await transactionReportService.exportExcel(dateFilters, scope);
       showToast("File Excel berhasil diunduh");
       setExportModalOpen(false);
     } catch (err) {
@@ -112,22 +208,83 @@ export function TransactionReportView() {
     }
   }
 
+  const hasActiveFilter = Boolean(startDate || endDate || searchInput || statusGroup !== "paid");
+  const filteredExportDisabled = meta.total === 0 || meta.total > CSV_EXPORT_MAX_ROWS || exporting !== null || isLoading;
+  const numberFmt = new Intl.NumberFormat("id-ID");
+
+  // Fungsi biasa (bukan komponen) supaya tombol tidak di-remount tiap render.
+  function sortHeader(column: TransactionSortBy, label: string) {
+    const active = sortBy === column;
+    const Icon = !active ? ArrowUpDown : sortDir === "asc" ? ArrowUp : ArrowDown;
+    return (
+      <button
+        type="button"
+        onClick={() => toggleSort(column)}
+        aria-label={`Urutkan berdasarkan ${label}${active ? (sortDir === "asc" ? ", saat ini menaik" : ", saat ini menurun") : ""}`}
+        className="inline-flex items-center gap-1 font-medium hover:text-neutral-900"
+      >
+        {label}
+        <Icon className={`h-3.5 w-3.5 ${active ? "text-neutral-900" : "text-neutral-400"}`} />
+      </button>
+    );
+  }
+
   return (
     <div className="p-6">
-      {/* Ringkasan Laporan — mengikuti filter yang sedang aktif */}
-      <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <StatCard label="Total Transaksi" value={String(summary.totalTransaksi)} icon={Receipt} />
-        <StatCard label="Total Pendapatan" value={formatCurrency(summary.totalPendapatan)} icon={Wallet} />
-        <StatCard label="Total Produk Terjual" value={String(summary.totalProdukTerjual)} icon={Package} />
-        <StatCard label="Rata-rata Nilai Transaksi" value={formatCurrency(summary.rataRataNilaiTransaksi)} icon={TrendingUp} />
-      </div>
+      {/* Area visualisasi: Statistik / Diagram / Distribusi (menu di kanan atas) */}
+      <TransactionAnalyticsPanel filters={dateFilters} className="mb-6" />
 
       {/* Filter Laporan */}
       <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
         <div className="flex flex-wrap items-end gap-3">
           <div>
-            <label className="mb-1 block text-xs font-medium text-neutral-500">Tanggal Awal</label>
+            <label htmlFor="trx-search" className="mb-1 block text-xs font-medium text-neutral-500">
+              Cari Transaksi
+            </label>
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400" />
+              <input
+                id="trx-search"
+                type="search"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                maxLength={100}
+                placeholder="ID transaksi, nama, email, HP"
+                className="w-80 max-w-full rounded-md border border-neutral-200 py-2 pl-9 pr-8 text-sm"
+              />
+              {searchInput && (
+                <button
+                  type="button"
+                  onClick={() => setSearchInput("")}
+                  aria-label="Hapus pencarian"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-neutral-400 hover:text-neutral-700"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+          <div>
+            <label htmlFor="trx-status" className="mb-1 block text-xs font-medium text-neutral-500">
+              Status
+            </label>
+            <select
+              id="trx-status"
+              value={statusGroup}
+              onChange={(e) => setStatusGroup(e.target.value as TransactionStatusGroup)}
+              className="rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm"
+            >
+              {STATUS_GROUP_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="trx-start" className="mb-1 block text-xs font-medium text-neutral-500">Tanggal Awal</label>
             <input
+              id="trx-start"
               type="date"
               value={startDate}
               onChange={(e) => {
@@ -139,8 +296,9 @@ export function TransactionReportView() {
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-neutral-500">Tanggal Akhir</label>
+            <label htmlFor="trx-end" className="mb-1 block text-xs font-medium text-neutral-500">Tanggal Akhir</label>
             <input
+              id="trx-end"
               type="date"
               value={endDate}
               min={startDate || undefined}
@@ -152,14 +310,10 @@ export function TransactionReportView() {
               className="rounded-md border border-neutral-200 px-3 py-2 text-sm"
             />
           </div>
-          {(startDate || endDate) && (
+          {hasActiveFilter && (
             <button
               type="button"
-              onClick={() => {
-                setStartDate("");
-                setEndDate("");
-                setFilterType("");
-              }}
+              onClick={resetAll}
               className="mb-1 text-xs text-neutral-500 hover:text-neutral-700 underline"
             >
               Reset
@@ -176,16 +330,108 @@ export function TransactionReportView() {
         </button>
       </div>
 
+      {/* Ekspor CSV: transaksi terpilih (halaman ini) vs seluruh hasil filter */}
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-neutral-100 bg-white px-4 py-3 text-sm">
+        <p aria-live="polite" data-testid="selection-summary" className="text-neutral-600">
+          {selectedCount > 0 ? (
+            <>
+              <strong className="text-neutral-900">{selectedCount}</strong> dari {orders.length} transaksi di halaman ini dipilih
+              <button type="button" onClick={() => setSelectedIds(new Set())} className="ml-2 text-xs underline hover:text-neutral-900">
+                Batalkan pilihan
+              </button>
+            </>
+          ) : (
+            <>Centang transaksi untuk mengekspornya, atau ekspor seluruh hasil filter.</>
+          )}
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            disabled={selectedCount === 0 || selectedCount > CSV_SELECTED_MAX_IDS || exporting !== null}
+            onClick={() => handleCsvExport("selected")}
+            className="inline-flex items-center gap-2 rounded-full border border-neutral-300 px-4 py-2 text-xs font-semibold text-neutral-800 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <Download className="h-3.5 w-3.5" />
+            {exporting === "selected" ? "Mengekspor..." : `Ekspor CSV terpilih (${selectedCount})`}
+          </button>
+          <button
+            type="button"
+            disabled={filteredExportDisabled}
+            onClick={() => handleCsvExport("filtered")}
+            title={meta.total > CSV_EXPORT_MAX_ROWS ? `Maksimal ${numberFmt.format(CSV_EXPORT_MAX_ROWS)} transaksi per ekspor — persempit filter` : undefined}
+            className="inline-flex items-center gap-2 rounded-full border border-neutral-300 px-4 py-2 text-xs font-semibold text-neutral-800 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <Download className="h-3.5 w-3.5" />
+            {exporting === "filtered" ? "Mengekspor..." : `Ekspor CSV semua hasil filter (${numberFmt.format(meta.total)})`}
+          </button>
+        </div>
+      </div>
+      {meta.total > CSV_EXPORT_MAX_ROWS && (
+        <p className="mb-3 text-xs text-amber-700">
+          Hasil filter melebihi {numberFmt.format(CSV_EXPORT_MAX_ROWS)} transaksi — persempit filter untuk mengekspor semuanya sekaligus.
+        </p>
+      )}
+      {meta.searchTruncated && (
+        <p role="status" className="mb-3 text-xs text-amber-700">
+          Kata kunci terlalu umum — pencocokan nama/email/HP dibatasi, hasil bisa belum lengkap. Gunakan kata kunci yang lebih spesifik.
+        </p>
+      )}
+
+      {loadError && (
+        <div role="alert" className="mb-3 flex items-center justify-between gap-3 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700">
+          <span>{loadError}</span>
+          <button
+            type="button"
+            onClick={() => setReloadKey((k) => k + 1)}
+            className="rounded-full border border-red-200 bg-white px-3 py-1 text-xs font-semibold hover:bg-red-100"
+          >
+            Coba lagi
+          </button>
+        </div>
+      )}
+
       <DataTable
         rowKey={(o) => o.id}
         data={orders}
-        emptyTitle={isLoading ? "Memuat..." : "Belum ada transaksi yang sesuai dengan filter"}
+        emptyTitle={
+          isLoading
+            ? "Memuat..."
+            : loadError
+              ? "Data tidak dapat dimuat"
+              : search
+                ? `Tidak ada transaksi yang cocok dengan “${search}”`
+                : "Belum ada transaksi yang sesuai dengan filter"
+        }
         columns={[
+          {
+            key: "pilih",
+            header: (
+              <input
+                ref={headerCheckboxRef}
+                type="checkbox"
+                checked={allPageSelected}
+                onChange={togglePage}
+                disabled={orders.length === 0}
+                aria-label="Pilih semua transaksi di halaman ini"
+                className="h-4 w-4 cursor-pointer accent-neutral-900"
+              />
+            ),
+            render: (o) => (
+              <input
+                type="checkbox"
+                checked={selectedIds.has(o.id)}
+                onChange={() => toggleRow(o.id)}
+                aria-label={`Pilih transaksi #${o.id.slice(0, 8).toUpperCase()}`}
+                className="h-4 w-4 cursor-pointer accent-neutral-900"
+              />
+            ),
+            className: "w-10",
+          },
           { key: "id", header: "Order ID", render: (o) => `#${o.id.slice(0, 8).toUpperCase()}` },
           { key: "customer", header: "Nama Customer", render: (o) => o.customer?.namaLengkap ?? "-" },
           { key: "email", header: "Email Customer", render: (o) => o.customer?.email ?? "-" },
           { key: "phone", header: "Nomor Telepon", render: (o) => o.customer?.noHp ?? "-" },
-          { key: "tanggal", header: "Tanggal Transaksi", render: (o) => formatDate(o.createdAt) },
+          { key: "tanggal", header: sortHeader("tanggal", "Tanggal Transaksi"), render: (o) => formatDate(o.createdAt) },
           {
             key: "metode",
             header: "Metode Pembayaran",
@@ -200,8 +446,9 @@ export function TransactionReportView() {
                 ? (PAYMENT_STATUS_LABEL[o.payment.transactionStatus] ?? o.payment.transactionStatus)
                 : "-",
           },
+          { key: "statusPesanan", header: "Status Pesanan", render: (o) => <OrderStatusBadge status={o.status} /> },
           { key: "totalItem", header: "Total Item", render: (o) => o.items.length },
-          { key: "totalBelanja", header: "Total Belanja", render: (o) => formatCurrency(o.grandTotal) },
+          { key: "totalBelanja", header: sortHeader("total", "Total Belanja"), render: (o) => formatCurrency(o.grandTotal) },
           {
             key: "aksi",
             header: "Aksi",
@@ -240,10 +487,10 @@ export function TransactionReportView() {
               onClick={() => handleExport("filtered")}
               className="w-full rounded-lg border border-neutral-200 p-3 text-left hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              <p className="font-semibold text-neutral-900">Data Sesuai Filter Aktif</p>
+              <p className="font-semibold text-neutral-900">Data Sesuai Filter Tanggal</p>
               <p className="text-xs text-neutral-500">
-                {filterType === "range" ? `Dari ${formatDate(startDate)} s.d. ${formatDate(endDate)}` : "Semua Transaksi"} —{" "}
-                {summary.totalTransaksi} transaksi
+                {filterType === "range" ? `Dari ${formatDate(startDate)} s.d. ${formatDate(endDate)}` : "Semua tanggal"} — transaksi
+                berhasil dibayar (pencarian & filter status tidak dipakai)
               </p>
             </button>
             <button

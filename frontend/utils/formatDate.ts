@@ -11,6 +11,25 @@ export function formatDate(dateString: string): string {
 }
 
 /**
+ * Format tanggal murni (tanpa jam) berformat "YYYY-MM-DD" — contoh kolom `date`
+ * dari database seperti promo_mulai/promo_selesai — menjadi "DD/MM/YYYY" (format
+ * yang sama dengan `formatDate`), contoh: "2026-10-25" -> "25/10/2026".
+ *
+ * SENGAJA tidak memakai `new Date(...)`: "2026-10-25" di-parse JavaScript sebagai
+ * 00:00 UTC, sehingga memformatnya dengan zona waktu lokal browser bisa bergeser
+ * satu hari (mis. di zona waktu negatif/Amerika menjadi 24/10). Tanggal murni
+ * tidak punya zona waktu, jadi cukup disusun ulang dari teksnya — hasilnya juga
+ * identik di server maupun browser (tidak ada risiko hydration mismatch).
+ * Mengembalikan "" kalau format tidak dikenali.
+ */
+export function formatDateOnly(dateOnly: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateOnly);
+  if (!match) return "";
+  const [, year, month, day] = match;
+  return `${day}/${month}/${year}`;
+}
+
+/**
  * Format tanggal + jam ISO menjadi format Indonesia, contoh:
  * "2026-07-22T10:05:00Z" -> "22/07/2026 10:05". Dipakai Riwayat Perubahan
  * Stok (Halaman Inventory Stock Admin) supaya "Tanggal Perubahan" tetap

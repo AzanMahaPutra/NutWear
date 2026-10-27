@@ -56,7 +56,7 @@ export function StockSettingsForm() {
       <label className="mb-1 block text-xs font-semibold text-neutral-500">Batas Minimum Stok</label>
       <p className="mb-2 text-xs text-neutral-400">
         Apabila stok produk atau varian sudah berada di angka ini atau lebih rendah, sistem akan menampilkan
-        peringatan "Stok Menipis" pada Dashboard dan Manajemen Produk.
+        peringatan &quot;Stok Menipis&quot; pada Dashboard dan Manajemen Produk.
       </p>
       <div className="flex items-center gap-3">
         <input

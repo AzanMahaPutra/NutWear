@@ -6,12 +6,14 @@ interface StatCardProps {
   value: string;
   icon: LucideIcon;
   trend?: { value: string; positive: boolean };
+  /** Keterangan kecil di bawah angka utama (mis. nilai rupiah dari jumlah transaksi). */
+  hint?: string;
 }
 
 /**
  * Kartu statistik reusable di Dashboard Admin (jumlah produk, pelanggan, pesanan, pendapatan).
  */
-export function StatCard({ label, value, icon: Icon, trend }: StatCardProps) {
+export function StatCard({ label, value, icon: Icon, trend, hint }: StatCardProps) {
   return (
     <div className="rounded-xl border border-neutral-100 bg-white p-5">
       <div className="mb-3 flex items-center justify-between">
@@ -21,6 +23,7 @@ export function StatCard({ label, value, icon: Icon, trend }: StatCardProps) {
         </div>
       </div>
       <p className="text-2xl font-bold text-neutral-900">{value}</p>
+      {hint && <p className="mt-1 text-xs text-neutral-500">{hint}</p>}
       {trend && (
         <p className={cn("mt-1 text-xs font-medium", trend.positive ? "text-green-600" : "text-red-500")}>
           {trend.positive ? "▲" : "▼"} {trend.value}

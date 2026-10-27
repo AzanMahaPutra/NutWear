@@ -52,7 +52,7 @@ export function PromoBannerView({ banner }: { banner: PromoBannerData }) {
   const { title, subtitle, brand, priceNormal, priceBeforeDiscount, pricePromo, limitedOffer, cta } = banner;
 
   return (
-    <div className="relative isolate min-h-[360px] overflow-hidden bg-neutral-800 sm:min-h-[420px] md:min-h-[480px]">
+    <div className="relative isolate min-h-[440px] w-full overflow-hidden bg-neutral-800 sm:min-h-[520px] md:min-h-[600px] lg:min-h-[700px] xl:min-h-[780px]">
       <Image
         src={banner.backgroundImageUrl}
         alt={title.text}
@@ -63,9 +63,12 @@ export function PromoBannerView({ banner }: { banner: PromoBannerData }) {
         // blob: = file yang baru dipilih admin di form (preview sebelum disimpan).
         unoptimized={banner.backgroundImageUrl.startsWith("blob:")}
       />
-      <div className="absolute inset-0 bg-gradient-to-r from-black/60 via-black/20 to-transparent" />
-
-      <div className="relative flex min-h-[360px] max-w-md flex-col justify-center gap-3 px-5 py-10 text-white sm:min-h-[420px] sm:px-8 sm:py-16 md:min-h-[480px] md:px-16">
+      <div
+        className="relative flex min-h-[440px] w-full flex-col justify-center gap-3 px-5 py-10 text-white sm:min-h-[520px] sm:px-8 sm:py-16 md:min-h-[600px] md:px-16 lg:min-h-[700px] xl:min-h-[780px]"
+        style={{
+          maxWidth: title.maxWidth ? `min(100%, ${title.maxWidth}px)` : "min(100%, 480px)",
+        }}
+      >
         {brand.logoUrl ? (
           <Image
             src={brand.logoUrl}
@@ -95,35 +98,25 @@ export function PromoBannerView({ banner }: { banner: PromoBannerData }) {
         )}
 
         {(() => {
-          // Promo dianggap "aktif" hanya kalau pricePromo benar-benar diisi dan
-          // masuk akal (angka positif). Ini sengaja dibuat defensif — bukan cuma
-          // `priceBeforeDiscount != null` — supaya banner lama yang sempat
-          // tersimpan dengan pricePromo = 0 (bug sebelumnya) tetap fallback ke
-          // Harga Normal, bukan menampilkan "Rp 0" ke pembeli.
-          const hasActivePromo = pricePromo.value > 0 && pricePromo.value !== priceNormal.value;
-
-          if (hasActivePromo) {
-            return (
-              <div className="flex items-baseline gap-3">
-                <span className={`${HEADING_TEXT_SIZE[pricePromo.heading]} font-bold`} style={{ color: pricePromo.color }}>
-                  {formatCurrency(pricePromo.value)}
-                </span>
-                {priceBeforeDiscount && (
-                  <span
-                    className={`${HEADING_TEXT_SIZE[priceBeforeDiscount.heading]} line-through`}
-                    style={{ color: priceBeforeDiscount.color }}
-                  >
-                    {formatCurrency(priceBeforeDiscount.value)}
-                  </span>
-                )}
-              </div>
-            );
-          }
+          const mainPrice =
+            pricePromo && pricePromo.value > 0 && pricePromo.value !== priceNormal.value
+              ? pricePromo
+              : priceNormal;
 
           return (
-            <span className={`${HEADING_TEXT_SIZE[priceNormal.heading]} font-bold`} style={{ color: priceNormal.color }}>
-              {formatCurrency(priceNormal.value)}
-            </span>
+            <div className="flex items-baseline gap-3">
+              <span className={`${HEADING_TEXT_SIZE[mainPrice.heading]} font-bold`} style={{ color: mainPrice.color }}>
+                {formatCurrency(mainPrice.value)}
+              </span>
+              {priceBeforeDiscount && priceBeforeDiscount.value > 0 && (
+                <span
+                  className={`${HEADING_TEXT_SIZE[priceBeforeDiscount.heading]} line-through`}
+                  style={{ color: priceBeforeDiscount.color }}
+                >
+                  {formatCurrency(priceBeforeDiscount.value)}
+                </span>
+              )}
+            </div>
           );
         })()}
 

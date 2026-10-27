@@ -4,6 +4,12 @@ import { ApiResponse } from "@/lib/apiTypes";
 import { User } from "@/types/user";
 import { ROUTES } from "@/constants/routes";
 
+export interface LoginBlockStatus {
+  blocked: boolean;
+  /** Sisa waktu blokir (detik) menurut backend; 0 bila tidak diblokir. */
+  retryAfterSeconds: number;
+}
+
 interface AuthResult {
   user: User;
   accessToken: string;
@@ -30,6 +36,18 @@ export const authService = {
     const { data } = await apiClient.post<ApiResponse<AuthResult>>("/auth/login", payload);
     setAccessToken(data.data.accessToken);
     return data.data.user;
+  },
+
+  /**
+   * UPDATE 11 — Status blokir login dari BACKEND (sumber kebenaran). READ-ONLY: tidak
+   * menghitung sebagai percobaan login dan tidak bisa membuka blokir. Dipanggil saat halaman
+   * Login dimuat (refresh / tab baru), saat email selesai diisi, dan saat countdown habis.
+   * `email` opsional; bila kosong backend memakai IP dan cookie petunjuk (httpOnly) dari
+   * blokir sebelumnya. Request ini TIDAK membawa password.
+   */
+  async getLoginBlockStatus(email?: string) {
+    const { data } = await apiClient.post<ApiResponse<LoginBlockStatus>>("/auth/login/status", email ? { email } : {});
+    return data.data;
   },
 
   /**

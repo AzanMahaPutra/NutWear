@@ -15,6 +15,7 @@ import { cn } from "@/utils/cn";
 import { BannerPreview } from "@/features/admin/components/BannerPreview";
 import type { PromoBannerData } from "@/features/home/components/PromoBanner";
 import { DEFAULT_IMAGE_ADJUSTMENT, IMAGE_ADJUSTMENT_LIMITS, normalizeImageAdjustment } from "@/utils/bannerImage";
+import { useFormDraft, DraftAlertBanner, DraftSaveIndicator } from "@/hooks/useFormDraft";
 
 const HEADINGS = ["h1", "h2", "h3", "h4", "h5", "h6"] as const;
 const WEIGHTS = ["normal", "medium", "semibold", "bold"] as const;
@@ -48,6 +49,7 @@ const bannerSchema = z.object({
   titleColor: z.string().optional(),
   titleHeading: z.enum(HEADINGS).optional(),
   titleWeight: z.enum(WEIGHTS).optional(),
+  titleMaxWidth: z.coerce.number().min(300).max(1200).optional(),
 
   subtitleText: z.string().optional(),
   subtitleColor: z.string().optional(),
@@ -97,21 +99,34 @@ const bannerSchema = z.object({
 
 type BannerFormValues = z.infer<typeof bannerSchema>;
 
+/**
+ * Warna teks harga:
+ * - Jika ada diskon (Harga Sebelum Diskon terisi): merah #dc2626 (rgb 220, 38, 38).
+ * - Jika tidak ada diskon (Harga Sebelum Diskon kosong): putih #ffffff (rgb 255, 255, 255).
+ * - Harga Sebelum Diskon (coret) default: #737373.
+ */
+const COLOR_PRICE_RED = "#dc2626"; // rgb(220, 38, 38)
+const COLOR_PRICE_WHITE = "#ffffff"; // rgb(255, 255, 255)
+const DEFAULT_BEFORE_DISCOUNT_COLOR = "#737373";
+
+const hasPriceValue = (v: unknown) => v !== undefined && v !== null && String(v).trim() !== "";
+
 function defaultsFrom(initialData?: Banner): Partial<BannerFormValues> {
   if (!initialData) {
     return {
       brandLogoSize: "medium",
-      titleColor: "#111111",
+      titleColor: "#ffffff",
       titleHeading: "h2",
       titleWeight: "bold",
+      titleMaxWidth: 480,
       subtitleColor: "#404040",
       subtitleHeading: "h5",
       subtitleWeight: "normal",
-      priceNormalColor: "#111111",
+      priceNormalColor: COLOR_PRICE_WHITE,
       priceNormalHeading: "h4",
-      priceBeforeDiscountColor: "#737373",
+      priceBeforeDiscountColor: DEFAULT_BEFORE_DISCOUNT_COLOR,
       priceBeforeDiscountHeading: "h5",
-      pricePromoColor: "#dc2626",
+      pricePromoColor: COLOR_PRICE_WHITE,
       pricePromoHeading: "h3",
       offerColor: "#dc2626",
       offerHeading: "h6",
@@ -131,6 +146,15 @@ function defaultsFrom(initialData?: Banner): Partial<BannerFormValues> {
   // Banner lama tanpa pengaturan -> default (tampilan sama seperti sebelumnya).
   const adjustment = normalizeImageAdjustment(initialData.imageAdjustment);
 
+  // Jika pricePromo sama dengan priceNormal, kosongkan di form supaya edit priceNormal tidak tertimpa pricePromo lama.
+  const hasDistinctPromo =
+    initialData.pricePromo &&
+    initialData.pricePromo.value > 0 &&
+    initialData.pricePromo.value !== initialData.priceNormal.value;
+
+  const hasDiscount = hasPriceValue(initialData.priceBeforeDiscount?.value);
+  const defaultCalculatedColor = hasDiscount ? COLOR_PRICE_RED : COLOR_PRICE_WHITE;
+
   return {
     imagePositionX: adjustment.positionX,
     imagePositionY: adjustment.positionY,
@@ -141,22 +165,19 @@ function defaultsFrom(initialData?: Banner): Partial<BannerFormValues> {
     titleColor: initialData.title.color,
     titleHeading: initialData.title.heading,
     titleWeight: initialData.title.weight,
+    titleMaxWidth: initialData.title.maxWidth ?? 480,
     subtitleText: initialData.subtitle.text ?? "",
     subtitleColor: initialData.subtitle.color ?? "#404040",
     subtitleHeading: initialData.subtitle.heading ?? "h5",
     subtitleWeight: initialData.subtitle.weight ?? "normal",
     priceNormal: initialData.priceNormal.value,
-    priceNormalColor: initialData.priceNormal.color,
+    priceNormalColor: initialData.priceNormal.color || defaultCalculatedColor,
     priceNormalHeading: initialData.priceNormal.heading,
     priceBeforeDiscount: initialData.priceBeforeDiscount?.value ?? "",
-    priceBeforeDiscountColor: initialData.priceBeforeDiscount?.color ?? "#737373",
+    priceBeforeDiscountColor: initialData.priceBeforeDiscount?.color ?? DEFAULT_BEFORE_DISCOUNT_COLOR,
     priceBeforeDiscountHeading: initialData.priceBeforeDiscount?.heading ?? "h5",
-    // pricePromo.value > 0 dianggap promo yang benar-benar diisi admin. Kalau nilainya
-    // 0 (kemungkinan data lama dari bug sebelum perbaikan ini), tampilkan kosong di
-    // form supaya konsisten dengan makna "kosong = tidak ada promo" — begitu admin
-    // menyimpan ulang, data lama otomatis terlogika-benarkan tanpa perlu migrasi data.
-    pricePromo: initialData.pricePromo.value > 0 ? initialData.pricePromo.value : "",
-    pricePromoColor: initialData.pricePromo.color,
+    pricePromo: hasDistinctPromo ? initialData.pricePromo.value : "",
+    pricePromoColor: initialData.pricePromo.color || defaultCalculatedColor,
     pricePromoHeading: initialData.pricePromo.heading,
     offerStartDate: initialData.limitedOffer?.startDate ?? "",
     offerEndDate: initialData.limitedOffer?.endDate ?? "",
@@ -200,6 +221,7 @@ function buildPreviewBanner(
       color: v.titleColor ?? "#111111",
       heading: v.titleHeading ?? "h2",
       weight: v.titleWeight ?? "bold",
+      maxWidth: v.titleMaxWidth ? Number(v.titleMaxWidth) : 480,
     },
     subtitle: {
       text: v.subtitleText || null,
@@ -207,14 +229,22 @@ function buildPreviewBanner(
       heading: v.subtitleHeading ?? "h5",
       weight: v.subtitleWeight ?? "normal",
     },
-    priceNormal: { value: priceNormal, color: v.priceNormalColor ?? "#111111", heading: v.priceNormalHeading ?? "h4" },
+    priceNormal: {
+      value: priceNormal,
+      color: v.priceNormalColor || (hasPriceValue(v.priceBeforeDiscount) ? COLOR_PRICE_RED : COLOR_PRICE_WHITE),
+      heading: v.priceNormalHeading ?? "h4",
+    },
     priceBeforeDiscount:
       before === null
         ? null
-        : { value: before, color: v.priceBeforeDiscountColor ?? "#737373", heading: v.priceBeforeDiscountHeading ?? "h5" },
+        : {
+            value: before,
+            color: v.priceBeforeDiscountColor ?? DEFAULT_BEFORE_DISCOUNT_COLOR,
+            heading: v.priceBeforeDiscountHeading ?? "h5",
+          },
     pricePromo: {
       value: pricePromo ?? priceNormal,
-      color: v.pricePromoColor ?? "#dc2626",
+      color: v.pricePromoColor || (hasPriceValue(v.priceBeforeDiscount) ? COLOR_PRICE_RED : COLOR_PRICE_WHITE),
       heading: v.pricePromoHeading ?? "h3",
     },
     limitedOffer:
@@ -381,11 +411,90 @@ export function BannerForm({ initialData, onSuccess }: { initialData?: Banner; o
     handleSubmit,
     watch,
     setValue,
+    reset,
     formState: { errors, isSubmitting },
   } = useForm<BannerFormValues>({
     resolver: zodResolver(bannerSchema),
     defaultValues: defaultsFrom(initialData),
   });
+
+  const itemId = initialData ? String(initialData.id) : "new";
+  const formType = initialData ? "edit" : "create";
+
+  const {
+    hasDraft,
+    draftEnvelope,
+    restoredFiles,
+    isSaving: isDraftSaving,
+    lastSaved,
+    saveDraft,
+    clearDraft,
+    discardDraft,
+  } = useFormDraft<BannerFormValues>({
+    entity: "banner",
+    formType,
+    itemId,
+    onRestore: (draftData, files) => {
+      reset({
+        ...defaultsFrom(initialData),
+        ...draftData,
+      });
+      if (files?.backgroundImage) {
+        setBackgroundImage(files.backgroundImage);
+      }
+      if (files?.brandLogo) {
+        setBrandLogo(files.brandLogo);
+        setRemoveBrandLogo(false);
+      }
+    },
+    onDiscard: () => {
+      reset(defaultsFrom(initialData));
+      setBackgroundImage(null);
+      setBrandLogo(null);
+      setRemoveBrandLogo(false);
+    },
+  });
+
+  // Autosave saat form berubah
+  useEffect(() => {
+    const subscription = watch((value) => {
+      saveDraft(value as BannerFormValues);
+    });
+    return () => subscription.unsubscribe();
+  }, [watch, saveDraft]);
+
+  function handlePickBackgroundImage(file: File | null) {
+    setBackgroundImage(file);
+    if (file) {
+      saveDraft(watch(), { backgroundImage: file });
+    }
+  }
+
+  function handlePickBrandLogo(file: File | null) {
+    setBrandLogo(file);
+    if (file) {
+      setRemoveBrandLogo(false);
+      saveDraft(watch(), { brandLogo: file });
+    }
+  }
+
+  function handleRemoveBrandLogo() {
+    setBrandLogo(null);
+    setRemoveBrandLogo(true);
+    saveDraft(watch(), { brandLogo: null });
+  }
+
+  // Lindungi proses pengiriman ke server jika admin merefresh atau menutup browser
+  useEffect(() => {
+    if (!isSubmitting) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "Proses upload banner sedang berlangsung ke server. Jika Anda merefresh atau menutup halaman, proses upload akan gagal.";
+      return e.returnValue;
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [isSubmitting]);
 
   // Object URL dibuat sekali per file (bukan tiap render) — kalau tidak, setiap
   // gerakan slider membuat URL baru dan gambar preview akan berkedip/reload.
@@ -405,6 +514,25 @@ export function BannerForm({ initialData, onSuccess }: { initialData?: Banner; o
     scale: watched.imageScale,
   });
   const previewBanner = backgroundPreview ? buildPreviewBanner(watched, backgroundPreview, logoPreview) : null;
+
+  /**
+   * Otomatis ubah warna teks Harga Promo & Harga Normal:
+   * - Saat diisi -> merah #dc2626 (rgb 220, 38, 38)
+   * - Saat dikosongkan lagi -> putih #ffffff (rgb 255, 255, 255)
+   */
+  function syncBeforeDiscountColor(e: { target: { value: string } }) {
+    const filledNow = hasPriceValue(e.target.value);
+    const targetColor = filledNow ? COLOR_PRICE_RED : COLOR_PRICE_WHITE;
+    setValue("pricePromoColor", targetColor, { shouldDirty: true });
+    setValue("priceNormalColor", targetColor, { shouldDirty: true });
+  }
+
+  function syncPromoPriceColor(e: { target: { value: string } }) {
+    const filledNow = hasPriceValue(e.target.value);
+    const hasDiscount = hasPriceValue(watched.priceBeforeDiscount);
+    const targetColor = filledNow || hasDiscount ? COLOR_PRICE_RED : COLOR_PRICE_WHITE;
+    setValue("pricePromoColor", targetColor, { shouldDirty: true });
+  }
 
   function setPosition(x: number, y: number) {
     setValue("imagePositionX", x, { shouldDirty: true, shouldTouch: true });
@@ -446,6 +574,7 @@ export function BannerForm({ initialData, onSuccess }: { initialData?: Banner; o
         await addBanner(payload as BannerFormPayload);
         showToast("Banner berhasil ditambahkan");
       }
+      clearDraft();
       onSuccess();
     } catch (err) {
       showToast(getApiErrorMessage(err), "error");
@@ -466,19 +595,28 @@ export function BannerForm({ initialData, onSuccess }: { initialData?: Banner; o
       </div>
 
       <div className="order-2 lg:order-1 space-y-4">
-      <Section title="Brand">
+        {isSubmitting && (
+          <div className="flex items-center gap-2 rounded-lg bg-amber-50 border border-amber-200 p-3 text-xs text-amber-800 animate-pulse">
+            <span className="h-2 w-2 rounded-full bg-amber-500 animate-ping" />
+            <p className="font-semibold">
+              Sedang mengunggah banner dan file gambar ke server... Mohon jangan menutup modal atau merefresh halaman agar proses tidak gagal.
+            </p>
+          </div>
+        )}
+
+        <DraftAlertBanner
+          hasDraft={hasDraft}
+          savedAt={draftEnvelope?.savedAt}
+          onDiscard={discardDraft}
+          hasRestoredFiles={Boolean(restoredFiles?.backgroundImage || restoredFiles?.brandLogo || backgroundImage || brandLogo)}
+        />
+        <Section title="Brand">
         <FormInput label="Nama Brand" placeholder="Opsional" {...register("brandName")} />
         <ImagePicker
           label="Logo Brand"
           previewUrl={logoPreview}
-          onPick={(file) => {
-            setBrandLogo(file);
-            if (file) setRemoveBrandLogo(false);
-          }}
-          onRemove={() => {
-            setBrandLogo(null);
-            setRemoveBrandLogo(true);
-          }}
+          onPick={handlePickBrandLogo}
+          onRemove={handleRemoveBrandLogo}
         />
         <SelectField label="Ukuran Logo" register={register("brandLogoSize")} options={SIZES} labels={SIZE_LABEL} />
       </Section>
@@ -489,6 +627,44 @@ export function BannerForm({ initialData, onSuccess }: { initialData?: Banner; o
           <ColorField label="Warna Teks" register={register("titleColor")} />
           <SelectField label="Ukuran" register={register("titleHeading")} options={HEADINGS} labels={HEADING_LABEL} />
           <SelectField label="Ketebalan" register={register("titleWeight")} options={WEIGHTS} labels={WEIGHT_LABEL} />
+        </div>
+
+        <div className="space-y-2 pt-2 border-t border-neutral-100">
+          <SliderField
+            label="Lebar Maksimal Teks Banner (Desktop)"
+            valueLabel={`${watched.titleMaxWidth ?? 480}px`}
+            register={register("titleMaxWidth")}
+            min={300}
+            max={1200}
+            step={10}
+          />
+          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+            <span className="text-[11px] text-neutral-500 font-medium">Preset:</span>
+            {[
+              { label: "Ramping (420px)", val: 420 },
+              { label: "Standar (480px)", val: 480 },
+              { label: "Sedang (600px)", val: 600 },
+              { label: "Lebar (760px)", val: 760 },
+              { label: "Sangat Lebar (960px)", val: 960 },
+            ].map((preset) => (
+              <button
+                key={preset.val}
+                type="button"
+                onClick={() => setValue("titleMaxWidth", preset.val, { shouldDirty: true, shouldTouch: true })}
+                className={cn(
+                  "rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors",
+                  Number(watched.titleMaxWidth ?? 480) === preset.val
+                    ? "border-neutral-900 bg-neutral-900 text-white"
+                    : "border-neutral-200 bg-neutral-50 text-neutral-700 hover:bg-neutral-100"
+                )}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+          <p className="text-[11px] text-neutral-400">
+            Mengatur batas lebar maksimal kotak teks judul banner di layar desktop. Di layar HP/mobile otomatis menyesuaikan 100% lebar layar agar responsif dan tidak terpotong.
+          </p>
         </div>
       </Section>
 
@@ -516,7 +692,12 @@ export function BannerForm({ initialData, onSuccess }: { initialData?: Banner; o
       </Section>
 
       <Section title="Harga Sebelum Diskon (Opsional)">
-        <FormInput label="Harga" type="number" placeholder="Kosongkan jika tidak ada" {...register("priceBeforeDiscount")} />
+        <FormInput
+          label="Harga"
+          type="number"
+          placeholder="Kosongkan jika tidak ada"
+          {...register("priceBeforeDiscount", { onChange: syncBeforeDiscountColor })}
+        />
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <ColorField label="Warna Teks" register={register("priceBeforeDiscountColor")} />
           <SelectField
@@ -526,7 +707,9 @@ export function BannerForm({ initialData, onSuccess }: { initialData?: Banner; o
             labels={HEADING_LABEL}
           />
         </div>
-        <p className="text-xs text-neutral-500">Jika diisi, frontend menampilkan harga ini dengan efek strikethrough.</p>
+        <p className="text-xs text-neutral-500">
+          Jika diisi, frontend menampilkan harga ini dengan efek strikethrough dan warna teks harga otomatis diset ke merah (#dc2626).
+        </p>
       </Section>
 
       <Section title="Harga Promo (Opsional)">
@@ -534,7 +717,7 @@ export function BannerForm({ initialData, onSuccess }: { initialData?: Banner; o
           label="Harga"
           type="number"
           placeholder="Kosongkan jika tidak ada promo"
-          {...register("pricePromo")}
+          {...register("pricePromo", { onChange: syncPromoPriceColor })}
           error={errors.pricePromo?.message}
         />
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -597,7 +780,7 @@ export function BannerForm({ initialData, onSuccess }: { initialData?: Banner; o
         <ImagePicker
           label="Gambar Latar"
           previewUrl={backgroundPreview}
-          onPick={(file) => setBackgroundImage(file)}
+          onPick={handlePickBackgroundImage}
           required={!initialData}
         />
       </Section>
@@ -778,15 +961,18 @@ export function BannerForm({ initialData, onSuccess }: { initialData?: Banner; o
         Tampilkan banner ini
       </label>
 
-      <button
-        type="submit"
-        disabled={isSubmitting}
-        className={cn(
-          "w-full rounded-full bg-neutral-900 py-3 text-sm font-semibold text-white disabled:opacity-60"
-        )}
-      >
-        {isSubmitting ? "Menyimpan..." : initialData ? "Simpan Perubahan" : "Tambah Banner"}
-      </button>
+      <div className="flex items-center justify-between gap-3 pt-2">
+        <DraftSaveIndicator isSaving={isDraftSaving} lastSaved={lastSaved} hasDraft={hasDraft} />
+        <button
+          type="submit"
+          disabled={isSubmitting}
+          className={cn(
+            "rounded-full bg-neutral-900 px-6 py-2.5 text-sm font-semibold text-white disabled:opacity-60"
+          )}
+        >
+          {isSubmitting ? "Menyimpan..." : initialData ? "Simpan Perubahan" : "Tambah Banner"}
+        </button>
+      </div>
       </div>
     </form>
   );

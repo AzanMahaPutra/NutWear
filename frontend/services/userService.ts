@@ -17,6 +17,13 @@ export interface AdminCustomer {
   reviewCount: number;
 }
 
+export interface CustomerListMeta {
+  page: number;
+  limit: number;
+  total: number;
+  totalPages: number;
+}
+
 /**
  * Service User Profile & Address — dipakai ProfileView, AddressForm, dan Checkout.
  */
@@ -56,9 +63,25 @@ export const userService = {
   },
 
   // --- Admin ---
-  async getAllCustomers() {
-    const { data } = await apiClient.get<ApiResponse<AdminCustomer[]>>("/users");
-    return data.data;
+  // UPDATE 08 — pencarian (username/email, dicocokkan backend) + pagination server-side.
+  // `search` kosong = tanpa pencarian. `signal` membatalkan request usang saat query berubah.
+  async getCustomers(params: { search?: string; page?: number; limit?: number; signal?: AbortSignal } = {}) {
+    const { search, page = 1, limit = 10, signal } = params;
+    const { data } = await apiClient.get<ApiResponse<AdminCustomer[]>>("/users", {
+      params: { ...(search ? { search } : {}), page, limit },
+      signal,
+    });
+    const meta = (data.meta ?? {}) as Partial<CustomerListMeta>;
+    const items = data.data ?? [];
+    return {
+      items,
+      meta: {
+        page: meta.page ?? page,
+        limit: meta.limit ?? limit,
+        total: meta.total ?? items.length,
+        totalPages: meta.totalPages ?? 1,
+      } satisfies CustomerListMeta,
+    };
   },
 
   // UPDATE — Banned User: Admin melakukan banned terhadap satu user.

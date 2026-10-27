@@ -5,6 +5,7 @@ import { Plus, ImageOff, GripVertical } from "lucide-react";
 import { RowActions } from "@/components/shared/RowActions";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { Modal } from "@/components/ui/Modal";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { CategoryForm } from "@/features/admin/components/CategoryForm";
 import { useAdminCategoryStore } from "@/stores/adminCategoryStore";
 import { useToastStore } from "@/stores/toastStore";
@@ -41,6 +42,10 @@ export function CategoryManagementView() {
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Category | undefined>(undefined);
 
+  // State konfirmasi Hapus Kategori
+  const [categoryToDelete, setCategoryToDelete] = useState<Category | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+
   // Salinan lokal urutan kategori supaya baris bisa langsung "geser" secara
   // visual selagi di-drag, sebelum akhirnya disimpan ke database saat di-drop.
   const [items, setItems] = useState<Category[]>(categories);
@@ -57,12 +62,17 @@ export function CategoryManagementView() {
     setItems(categories);
   }, [categories]);
 
-  async function handleDelete(id: string) {
+  async function handleConfirmDelete() {
+    if (!categoryToDelete || isDeleting) return;
+    setIsDeleting(true);
     try {
-      await deleteCategory(id);
-      showToast("Kategori dihapus");
+      await deleteCategory(categoryToDelete.id);
+      showToast("Kategori berhasil dihapus");
+      setCategoryToDelete(null);
     } catch (err) {
-      showToast(getApiErrorMessage(err), "error");
+      showToast(getApiErrorMessage(err, "Gagal menghapus kategori"), "error");
+    } finally {
+      setIsDeleting(false);
     }
   }
 
@@ -175,7 +185,8 @@ export function CategoryManagementView() {
                         setEditing(category);
                         setFormOpen(true);
                       }}
-                      onDelete={() => handleDelete(category.id)}
+                      onDelete={() => setCategoryToDelete(category)}
+                      disabled={isDeleting && categoryToDelete?.id === category.id}
                     />
                   </td>
                 </tr>
@@ -186,8 +197,50 @@ export function CategoryManagementView() {
         </div>
       )}
 
+      {/* Dialog Konfirmasi Hapus Kategori */}
+      <ConfirmDialog
+        open={Boolean(categoryToDelete)}
+        onClose={() => {
+          if (!isDeleting) setCategoryToDelete(null);
+        }}
+        title="Hapus Kategori"
+        description={
+          categoryToDelete ? (
+            <div className="space-y-2">
+              <p>Apakah Anda yakin ingin menghapus kategori ini?</p>
+              <div className="rounded-lg bg-neutral-50 p-3 text-xs border border-neutral-100 flex items-center gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded bg-neutral-100">
+                  {categoryToDelete.imageUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={categoryToDelete.imageUrl}
+                      alt={categoryToDelete.namaKategori}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <ImageOff className="h-4 w-4 text-neutral-400" />
+                  )}
+                </div>
+                <div>
+                  <p className="font-semibold text-neutral-850 text-sm">{categoryToDelete.namaKategori}</p>
+                  <p className="text-neutral-500">Kategori Produk</p>
+                </div>
+              </div>
+              <p className="text-xs text-red-600">
+                Kategori akan dihapus dari sistem. Produk yang saat ini terhubung dengan kategori ini mungkin tidak memiliki kategori lagi.
+              </p>
+            </div>
+          ) : ""
+        }
+        confirmLabel="Ya, Hapus"
+        cancelLabel="Batal"
+        variant="danger"
+        isLoading={isDeleting}
+        onConfirm={handleConfirmDelete}
+      />
+
       <Modal open={formOpen} onClose={() => setFormOpen(false)} title={editing ? "Edit Kategori" : "Tambah Kategori"}>
-        <CategoryForm initialData={editing} onSuccess={() => setFormOpen(false)} />
+        <CategoryForm key={editing ? `edit-${editing.id}` : "create"} initialData={editing} onSuccess={() => setFormOpen(false)} />
       </Modal>
     </div>
   );

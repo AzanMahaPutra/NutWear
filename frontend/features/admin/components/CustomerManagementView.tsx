@@ -1,10 +1,14 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Ban } from "lucide-react";
+import { isCancel } from "axios";
+import { Ban, Loader2, RefreshCw, Search, X } from "lucide-react";
 import { DataTable } from "@/components/shared/DataTable";
+import { EmptyState } from "@/components/shared/EmptyState";
 import { Modal } from "@/components/ui/Modal";
-import { userService, AdminCustomer } from "@/services/userService";
+import { Pagination } from "@/components/ui/Pagination";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
+import { userService, AdminCustomer, CustomerListMeta } from "@/services/userService";
 import { useToastStore } from "@/stores/toastStore";
 import { getApiErrorMessage } from "@/lib/apiTypes";
 import { formatDate } from "@/utils/formatDate";
@@ -31,6 +35,11 @@ const REASON_SUGGESTIONS = [
   "Penyalahgunaan sistem",
 ];
 
+// UPDATE 08 — Pencarian & pagination.
+const PAGE_SIZE = 10;
+const SEARCH_MAX_LENGTH = 100; // sama dengan batas validator backend
+const SEARCH_DEBOUNCE_MS = 400;
+
 /**
  * View Manajemen User — data dari User API sungguhan (GET /users, admin only).
  * UPDATE — Banned User: sekarang menampilkan Status Akun, Total Pesanan, Total
@@ -39,28 +48,71 @@ const REASON_SUGGESTIONS = [
  * (lihat UnbanRequestManagementView).
  */
 export function CustomerManagementView() {
+  // UPDATE 08 — pencarian username/email dilakukan backend (GET /users?search=&page=&limit=).
+  // `searchInput` = isi kotak (langsung), `criteria` = query yang benar-benar dikirim: search
+  // di-debounce lalu page di-reset ke 1 DALAM SATU pembaruan state, sehingga mengubah kata kunci
+  // dari halaman > 1 hanya memicu satu request (bukan satu dengan halaman lama + satu lagi).
+  const [searchInput, setSearchInput] = useState("");
+  const debouncedSearch = useDebouncedValue(searchInput.trim(), SEARCH_DEBOUNCE_MS);
+  const [criteria, setCriteria] = useState({ search: "", page: 1 });
+  const [reloadKey, setReloadKey] = useState(0);
+
   const [customers, setCustomers] = useState<AdminCustomer[]>([]);
+  const [meta, setMeta] = useState<CustomerListMeta | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [banTarget, setBanTarget] = useState<AdminCustomer | null>(null);
   const [banReason, setBanReason] = useState("");
   const [isSubmittingBan, setIsSubmittingBan] = useState(false);
   const showToast = useToastStore((s) => s.showToast);
 
   useEffect(() => {
-    loadCustomers();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    setCriteria((prev) => (prev.search === debouncedSearch ? prev : { search: debouncedSearch, page: 1 }));
+  }, [debouncedSearch]);
 
-  async function loadCustomers() {
+  useEffect(() => {
+    const controller = new AbortController();
     setIsLoading(true);
-    try {
-      const data = await userService.getAllCustomers();
-      setCustomers(data);
-    } catch (err) {
-      showToast(getApiErrorMessage(err, "Gagal memuat pelanggan"), "error");
-    } finally {
-      setIsLoading(false);
+    setLoadError(null);
+
+    userService
+      .getCustomers({ search: criteria.search, page: criteria.page, limit: PAGE_SIZE, signal: controller.signal })
+      .then(({ items, meta: nextMeta }) => {
+        if (controller.signal.aborted) return; // respons usang dari query sebelumnya diabaikan
+        setCustomers(items);
+        setMeta(nextMeta);
+        setIsLoading(false);
+      })
+      .catch((err) => {
+        // Request usang yang dibatalkan (query/halaman sudah berganti) bukan error.
+        if (controller.signal.aborted || isCancel(err)) return;
+        const message = getApiErrorMessage(err, "Gagal memuat pelanggan");
+        setCustomers([]);
+        setMeta(null);
+        setLoadError(message);
+        setIsLoading(false);
+        showToast(message, "error");
+      });
+
+    return () => controller.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [criteria, reloadKey]);
+
+  // Halaman yang diminta melewati jumlah halaman sebenarnya (mis. data berkurang) -> mundur ke halaman terakhir.
+  useEffect(() => {
+    if (meta && meta.total > 0 && criteria.page > meta.totalPages) {
+      setCriteria((prev) => ({ ...prev, page: meta.totalPages }));
     }
+  }, [meta, criteria.page]);
+
+  function reloadCustomers() {
+    setReloadKey((k) => k + 1);
+  }
+
+  function clearSearch() {
+    setSearchInput("");
+    // Langsung terapkan (tanpa menunggu debounce) supaya tombol hapus terasa instan.
+    setCriteria((prev) => (prev.search === "" ? prev : { search: "", page: 1 }));
   }
 
   function openBanModal(customer: AdminCustomer) {
@@ -87,7 +139,7 @@ export function CustomerManagementView() {
       showToast(`Akun ${banTarget.namaLengkap} berhasil dibanned`);
       setBanTarget(null);
       setBanReason("");
-      loadCustomers();
+      reloadCustomers(); // muat ulang dengan pencarian & halaman yang sedang aktif
     } catch (err) {
       showToast(getApiErrorMessage(err, "Gagal melakukan banned"), "error");
     } finally {
@@ -95,45 +147,146 @@ export function CustomerManagementView() {
     }
   }
 
+  const hasSearch = criteria.search !== "";
+  const showTable = !loadError && customers.length > 0;
+  const rangeStart = meta && meta.total > 0 ? (meta.page - 1) * meta.limit + 1 : 0;
+  const rangeEnd = meta ? Math.min(meta.page * meta.limit, meta.total) : 0;
+
   return (
     <div className="p-6">
-      <DataTable
-        rowKey={(c) => c.id}
-        data={customers}
-        emptyTitle={isLoading ? "Memuat..." : "Belum ada pelanggan"}
-        columns={[
-          { key: "nama", header: "Nama", render: (c) => c.namaLengkap },
-          { key: "email", header: "Email", render: (c) => c.email },
-          { key: "bergabung", header: "Tanggal Bergabung", render: (c) => formatDate(c.joinedAt) },
-          {
-            key: "status",
-            header: "Status Akun",
-            render: (c) => (
-              <span className={cn("rounded-full px-3 py-1 text-xs font-semibold", STATUS_COLOR[c.status])}>
-                {STATUS_LABEL[c.status]}
-              </span>
-            ),
-          },
-          { key: "pesanan", header: "Total Pesanan", render: (c) => c.orderCount },
-          { key: "review", header: "Total Review", render: (c) => c.reviewCount },
-          {
-            key: "aksi",
-            header: "Aksi",
-            render: (c) =>
-              c.status === "banned" ? (
-                <span className="text-xs text-neutral-400">Sudah dibanned</span>
-              ) : (
+      <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div className="relative w-full max-w-sm">
+          <label htmlFor="customer-search" className="mb-1 block text-xs font-medium text-neutral-500">
+            Cari pelanggan
+          </label>
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400" />
+            <input
+              id="customer-search"
+              type="text"
+              value={searchInput}
+              maxLength={SEARCH_MAX_LENGTH}
+              onChange={(e) => setSearchInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape" && searchInput) clearSearch();
+              }}
+              placeholder="Cari username atau email..."
+              autoComplete="off"
+              className="w-full rounded-md border border-neutral-200 py-2 pl-9 pr-9 text-sm outline-none focus:border-neutral-900"
+            />
+            {searchInput && (
+              <button
+                type="button"
+                onClick={clearSearch}
+                aria-label="Bersihkan pencarian"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-600"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        <p className="flex items-center gap-2 text-sm text-neutral-500" role="status" aria-live="polite">
+          {isLoading && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
+          {isLoading
+            ? "Memuat..."
+            : loadError
+              ? ""
+              : meta && meta.total > 0
+                ? `Menampilkan ${rangeStart}–${rangeEnd} dari ${meta.total} pelanggan${hasSearch ? ` untuk "${criteria.search}"` : ""}`
+                : ""}
+        </p>
+      </div>
+
+      {loadError && !isLoading && (
+        <div role="alert" className="rounded-xl border border-red-100 bg-red-50 px-5 py-8 text-center">
+          <p className="text-sm font-semibold text-red-700">{loadError}</p>
+          <button
+            type="button"
+            onClick={reloadCustomers}
+            className="mt-4 inline-flex items-center gap-2 rounded-full border border-red-200 bg-white px-4 py-2 text-sm font-semibold text-red-600 hover:bg-red-50"
+          >
+            <RefreshCw className="h-3.5 w-3.5" /> Coba lagi
+          </button>
+        </div>
+      )}
+
+      {!loadError && !isLoading && customers.length === 0 && (
+        <div className="rounded-xl border border-neutral-100 bg-white">
+          <EmptyState
+            title={hasSearch ? "Pelanggan tidak ditemukan" : "Belum ada pelanggan"}
+            description={hasSearch ? `Tidak ada pelanggan dengan username atau email yang cocok dengan "${criteria.search}".` : undefined}
+            action={
+              hasSearch ? (
                 <button
                   type="button"
-                  onClick={() => openBanModal(c)}
-                  className="flex items-center gap-1.5 rounded-md border border-red-200 px-2.5 py-1.5 text-xs font-semibold text-red-600 transition-colors hover:bg-red-50"
+                  onClick={clearSearch}
+                  className="rounded-full border border-neutral-200 px-4 py-2 text-sm font-semibold text-neutral-700 hover:bg-neutral-50"
                 >
-                  <Ban className="h-3.5 w-3.5" /> Banned
+                  Hapus pencarian
                 </button>
+              ) : undefined
+            }
+          />
+        </div>
+      )}
+
+      {!loadError && isLoading && customers.length === 0 && (
+        <div className="rounded-xl border border-neutral-100 bg-white">
+          <EmptyState title="Memuat..." />
+        </div>
+      )}
+
+      {showTable && (
+      <div className={cn("transition-opacity", isLoading && "pointer-events-none opacity-60")} aria-busy={isLoading}>
+        <DataTable
+          rowKey={(c) => c.id}
+          data={customers}
+          emptyTitle="Belum ada pelanggan"
+          columns={[
+            { key: "nama", header: "Nama", render: (c) => c.namaLengkap },
+            { key: "email", header: "Email", render: (c) => c.email },
+            { key: "bergabung", header: "Tanggal Bergabung", render: (c) => formatDate(c.joinedAt) },
+            {
+              key: "status",
+              header: "Status Akun",
+              render: (c) => (
+                <span className={cn("rounded-full px-3 py-1 text-xs font-semibold", STATUS_COLOR[c.status])}>
+                  {STATUS_LABEL[c.status]}
+                </span>
               ),
-          },
-        ]}
-      />
+            },
+            { key: "pesanan", header: "Total Pesanan", render: (c) => c.orderCount },
+            { key: "review", header: "Total Review", render: (c) => c.reviewCount },
+            {
+              key: "aksi",
+              header: "Aksi",
+              render: (c) =>
+                c.status === "banned" ? (
+                  <span className="text-xs text-neutral-400">Sudah dibanned</span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => openBanModal(c)}
+                    className="flex items-center gap-1.5 rounded-md border border-red-200 px-2.5 py-1.5 text-xs font-semibold text-red-600 transition-colors hover:bg-red-50"
+                  >
+                    <Ban className="h-3.5 w-3.5" /> Banned
+                  </button>
+                ),
+            },
+          ]}
+        />
+      </div>
+      )}
+
+      {meta && !loadError && (
+        <Pagination
+          currentPage={criteria.page}
+          totalPages={meta.totalPages}
+          onPageChange={(page) => setCriteria((prev) => ({ ...prev, page }))}
+        />
+      )}
 
       <Modal open={!!banTarget} onClose={closeBanModal} title="Banned User">
         <p className="mb-4 text-sm text-neutral-600">

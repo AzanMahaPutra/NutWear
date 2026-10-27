@@ -10,6 +10,9 @@ interface ProductSliderProps {
   products: Product[];
 }
 
+/** Jarak geser mouse (px) sebelum gestur dianggap drag, bukan klik biasa. */
+const DRAG_THRESHOLD_PX = 5;
+
 /**
  * Slider/carousel horizontal untuk daftar produk di Beranda.
  * Dipakai oleh `ProductRail` HANYA saat jumlah produk > 4, supaya section
@@ -19,6 +22,13 @@ interface ProductSliderProps {
  * carousel baru, supaya tetap ringan walau jumlah produk banyak:
  * - Swipe di mobile memakai scroll horizontal bawaan browser (gratis, hemat JS).
  * - Drag pakai mouse di desktop ditangani manual lewat Pointer Events.
+ *   BUG FIX (UPDATE 02) — Card tidak bisa diklik dengan mouse. Akar masalahnya: dulu
+ *   `setPointerCapture` dipanggil LANGSUNG saat `pointerdown`. Begitu pointer "ditangkap"
+ *   track, browser (Chromium) mengirim event `click` ke track (elemen penangkap), BUKAN ke
+ *   <a> di dalam card — sehingga <Link> Next.js tidak pernah menerima klik dan tidak
+ *   menavigasi. Sentuhan tidak kena karena touch memang dilewati. Sekarang pointer baru
+ *   ditangkap setelah mouse benar-benar bergeser melewati ambang (DRAG_THRESHOLD_PX),
+ *   yaitu hanya saat user memang sedang drag; klik biasa tidak pernah menangkap pointer.
  * - Tombol Prev/Next menggeser satu "halaman" (selebar container yang terlihat)
  *   dengan smooth scroll bawaan browser (`scrollBy behavior: "smooth"`).
  * - Class `.no-scrollbar` (lihat app/globals.css) menyembunyikan scrollbar
@@ -28,6 +38,7 @@ interface ProductSliderProps {
  */
 export function ProductSlider({ products }: ProductSliderProps) {
   const trackRef = useRef<HTMLDivElement>(null);
+  const isPointerDown = useRef(false);
   const isDragging = useRef(false);
   const didDrag = useRef(false);
   const dragStartX = useRef(0);
@@ -70,38 +81,57 @@ export function ProductSlider({ products }: ProductSliderProps) {
   // Drag-to-scroll pakai mouse (Pointer Events). Sentuhan (touch) sengaja dilewati
   // supaya swipe di HP tetap memakai scroll native bawaan browser yang lebih halus.
   function handlePointerDown(e: React.PointerEvent<HTMLDivElement>) {
-    if (e.pointerType === "touch") return;
+    if (e.pointerType === "touch" || e.button !== 0) return;
     const el = trackRef.current;
     if (!el) return;
-    isDragging.current = true;
+    isPointerDown.current = true;
+    isDragging.current = false;
     didDrag.current = false;
     dragStartX.current = e.clientX;
     dragStartScrollLeft.current = el.scrollLeft;
-    el.setPointerCapture(e.pointerId);
+    // PENTING: jangan setPointerCapture di sini — lihat penjelasan bug di komentar atas.
   }
 
   function handlePointerMove(e: React.PointerEvent<HTMLDivElement>) {
-    if (!isDragging.current) return;
+    if (!isPointerDown.current) return;
     const el = trackRef.current;
     if (!el) return;
     const deltaX = e.clientX - dragStartX.current;
-    if (Math.abs(deltaX) > 3) didDrag.current = true;
+
+    if (!isDragging.current) {
+      if (Math.abs(deltaX) < DRAG_THRESHOLD_PX) return;
+      // Baru sekarang ini benar-benar drag: tangkap pointer supaya drag tetap jalan
+      // walau kursor keluar dari track.
+      isDragging.current = true;
+      didDrag.current = true;
+      el.setPointerCapture(e.pointerId);
+    }
+
     el.scrollLeft = dragStartScrollLeft.current - deltaX;
   }
 
   function endDrag(e: React.PointerEvent<HTMLDivElement>) {
+    isPointerDown.current = false;
     isDragging.current = false;
     const el = trackRef.current;
     if (el && el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
   }
 
   // Cegah drag mouse tidak sengaja membuka halaman produk (klik di ujung drag).
+  // `detail === 0` = klik dari keyboard (Enter pada link yang fokus) — selalu diteruskan,
+  // supaya akses keyboard tidak pernah ikut terblokir oleh sisa status drag.
   function handleClickCapture(e: React.MouseEvent<HTMLDivElement>) {
-    if (didDrag.current) {
+    if (didDrag.current && e.detail !== 0) {
       e.preventDefault();
       e.stopPropagation();
-      didDrag.current = false;
     }
+    didDrag.current = false;
+  }
+
+  // Cegah drag-and-drop native browser pada gambar/link card; kalau dibiarkan, browser
+  // membatalkan aliran pointer event (pointercancel) di tengah drag-to-scroll.
+  function handleDragStart(e: React.DragEvent<HTMLDivElement>) {
+    e.preventDefault();
   }
 
   return (
@@ -112,8 +142,10 @@ export function ProductSlider({ products }: ProductSliderProps) {
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={endDrag}
+        onPointerCancel={endDrag}
         onPointerLeave={endDrag}
         onClickCapture={handleClickCapture}
+        onDragStart={handleDragStart}
         className="no-scrollbar flex cursor-grab snap-x snap-mandatory gap-x-6 overflow-x-auto scroll-smooth pb-2 active:cursor-grabbing"
       >
         {products.map((product) => (

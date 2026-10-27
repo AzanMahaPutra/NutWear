@@ -3,6 +3,7 @@ import { HeroBanner } from "@/features/home/components/HeroBanner";
 import { CategoryGrid } from "@/features/home/components/CategoryGrid";
 import { PromoBanner } from "@/features/home/components/PromoBanner";
 import { ProductRail } from "@/features/home/components/ProductRail";
+import { Container } from "@/components/ui/Container";
 import { productService } from "@/services/productService";
 import { bannerService } from "@/services/bannerService";
 import { heroBannerService } from "@/services/heroBannerService";
@@ -59,13 +60,15 @@ export default async function HomePage() {
     banners,
     heroBanners,
   ] = await Promise.all([
-    productService.getAll({ pageSize: 12, newArrival: true }),
-    // BUG FIX — Produk Terlaris: request terpisah ke endpoint agregasi penjualan,
-    // BUKAN memakai ulang daftar seluruh produk seperti sebelumnya.
-    productService.getBestsellers(12),
-    // BUG FIX — Produk Rekomendasi: request terpisah dengan filter is_recommended,
-    // BUKAN memakai ulang `products` di atas seperti sebelumnya.
-    productService.getAll({ pageSize: 12, recommended: true }),
+    productService
+      .getAll({ pageSize: 12, newArrival: true })
+      .catch(() => ({ items: [], meta: { page: 1, pageSize: 12, total: 0 } })),
+    productService
+      .getBestsellers(12)
+      .catch(() => ({ items: [] })),
+    productService
+      .getAll({ pageSize: 12, recommended: true })
+      .catch(() => ({ items: [], meta: { page: 1, pageSize: 12, total: 0 } })),
     bannerService.getAll({ activeOnly: true }).catch(() => []),
     heroBannerService.getAll({ activeOnly: true }).catch(() => []),
   ]);

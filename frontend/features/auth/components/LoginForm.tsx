@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
@@ -14,7 +14,8 @@ import { ROUTES } from "@/constants/routes";
 import { useToastStore } from "@/stores/toastStore";
 import { useAuthStore } from "@/stores/authStore";
 import { authService } from "@/services/authService";
-import { formatRetryAfter, getApiErrorMessage, getRateLimitInfo } from "@/lib/apiTypes";
+import { formatCountdown, formatRetryAfter, getApiErrorMessage, getRateLimitInfo } from "@/lib/apiTypes";
+import { useLoginRateLimit } from "@/features/auth/hooks/useLoginRateLimit";
 
 /**
  * Form Login. Validasi pakai React Hook Form + Zod.
@@ -29,26 +30,23 @@ export function LoginForm() {
   // `submitLockRef` memblokir submit kedua SECARA SINKRON (double-click / Enter
   // berulang) sebelum React sempat me-render state `isSubmitting` yang baru.
   const submitLockRef = useRef(false);
-  const cooldownTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [cooldownMessage, setCooldownMessage] = useState<string | null>(null);
+  // UPDATE 11 — Status blokir TIDAK lagi disimpan hanya sebagai state + setTimeout lokal
+  // (hilang saat refresh / tab baru). Hook ini menanyakannya ke backend setiap form dimuat;
+  // backend tetap yang memutuskan saat /auth/login dipanggil.
+  const { isBlocked, remainingSeconds, syncStatus, applyRetryAfter, setEmail } = useLoginRateLimit();
 
   const {
     register,
     handleSubmit,
     formState: { errors, isSubmitting },
   } = useForm<LoginFormValues>({ resolver: zodResolver(loginSchema) });
-
-  // Timer ini HANYA membuka kembali tombol setelah cooldown — tidak melakukan request apa pun.
-  useEffect(
-    () => () => {
-      if (cooldownTimerRef.current) clearTimeout(cooldownTimerRef.current);
-    },
-    []
-  );
+  const emailField = register("email");
 
   async function onSubmit(values: LoginFormValues) {
-    if (submitLockRef.current || cooldownMessage) return;
+    // Guard UX saja: bila UI belum tahu soal blokir, request tetap dikirim dan backend menolak (429).
+    if (submitLockRef.current || isBlocked) return;
     submitLockRef.current = true;
+    setEmail(values.email);
     try {
       const user = await authService.login(values);
       setUser(user);
@@ -57,15 +55,20 @@ export function LoginForm() {
     } catch (err) {
       const rateLimit = getRateLimitInfo(err);
       if (rateLimit) {
-        // HTTP 429 — tampilkan waktu tunggu, kunci tombol sampai cooldown selesai, TANPA auto-retry.
+        // HTTP 429 — waktu tunggu berasal dari backend. Kunci tombol + countdown, TANPA auto-retry.
         const seconds = rateLimit.retryAfterSeconds;
-        const message = seconds
-          ? `Terlalu banyak percobaan login. Silakan coba lagi dalam ${formatRetryAfter(seconds)}.`
-          : getApiErrorMessage(err, "Terlalu banyak percobaan login. Silakan coba lagi beberapa saat lagi.");
-        setCooldownMessage(message);
-        showToast(message, "error");
-        if (cooldownTimerRef.current) clearTimeout(cooldownTimerRef.current);
-        cooldownTimerRef.current = setTimeout(() => setCooldownMessage(null), (seconds ?? 60) * 1000);
+        if (seconds) {
+          applyRetryAfter(seconds);
+        } else {
+          // Backend tidak memberi sisa waktu → tanyakan status resminya.
+          void syncStatus(values.email);
+        }
+        showToast(
+          seconds
+            ? `Terlalu banyak percobaan login. Silakan coba lagi dalam ${formatRetryAfter(seconds)}.`
+            : getApiErrorMessage(err, "Terlalu banyak percobaan login. Silakan coba lagi beberapa saat lagi."),
+          "error"
+        );
       } else {
         showToast(getApiErrorMessage(err, "Email atau password salah"), "error");
       }
@@ -105,7 +108,18 @@ export function LoginForm() {
       <p className="mb-6 text-sm text-neutral-500">Masuk atau buat akun</p>
 
       <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-        <FormInput label="Email" type="email" placeholder="Masukkan email anda" {...register("email")} error={errors.email?.message} />
+        <FormInput
+          label="Email"
+          type="email"
+          placeholder="Masukkan email anda"
+          {...emailField}
+          // Blokir terikat akun: begitu email diisi, tanyakan status akun itu ke backend.
+          onBlur={(e) => {
+            void emailField.onBlur(e);
+            void syncStatus(e.target.value);
+          }}
+          error={errors.email?.message}
+        />
         <FormInput
           label="Password"
           type="password"
@@ -124,18 +138,26 @@ export function LoginForm() {
           </Link>
         </div>
 
-        {cooldownMessage && (
-          <p role="alert" className="text-sm text-red-600">
-            {cooldownMessage}
-          </p>
+        {isBlocked && (
+          <div className="space-y-0.5 text-sm text-red-600">
+            <p role="alert">Terlalu banyak percobaan login. Login dikunci sementara demi keamanan akun.</p>
+            {/* Countdown di luar role="alert" supaya pembaca layar tidak mengumumkan tiap detik. */}
+            <p>
+              Silakan coba lagi dalam{" "}
+              <span data-testid="login-countdown" className="font-semibold tabular-nums">
+                {formatCountdown(remainingSeconds)}
+              </span>
+              .
+            </p>
+          </div>
         )}
 
         <button
           type="submit"
-          disabled={isSubmitting || Boolean(cooldownMessage)}
+          disabled={isSubmitting || isBlocked}
           className="w-full rounded-full bg-neutral-900 py-3.5 text-sm font-semibold text-white transition-colors hover:bg-neutral-800 disabled:opacity-60"
         >
-          {isSubmitting ? "Memproses..." : cooldownMessage ? "COBA LAGI NANTI" : "MASUK"}
+          {isSubmitting ? "Memproses..." : isBlocked ? `COBA LAGI DALAM ${formatCountdown(remainingSeconds)}` : "MASUK"}
         </button>
       </form>
 

@@ -6,7 +6,8 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { FormInput } from "@/components/ui/FormInput";
 import { useAdminCategoryStore } from "@/stores/adminCategoryStore";
-import { Product } from "@/types/product";
+import { Product, ProductImage, ProductVariant, ProductFeature } from "@/types/product";
+import { productService } from "@/services/productService";
 import { useAdminProductStore } from "@/stores/adminProductStore";
 import { useToastStore } from "@/stores/toastStore";
 import { getApiErrorMessage } from "@/lib/apiTypes";
@@ -15,6 +16,7 @@ import { ProductPhotoManager } from "@/features/admin/components/ProductPhotoMan
 import { ProductFeatureManager } from "@/features/admin/components/ProductFeatureManager";
 import { Section, ColorField } from "@/features/admin/components/BannerForm";
 import { GENDER_OPTIONS } from "@/features/product/types/filter";
+import { useFormDraft, DraftAlertBanner, DraftSaveIndicator } from "@/hooks/useFormDraft";
 
 const productSchema = z.object({
   namaProduk: z.string().min(3, "Nama produk minimal 3 karakter"),
@@ -57,6 +59,47 @@ interface ProductFormProps {
  * varian (ukuran/warna/SKU/stok — bisa diedit/dihapus langsung), dan pasangan
  * produk (via SKU) ditampilkan setelah produk tersimpan (semuanya butuh productId).
  */
+function getInitialValues(initialData?: Product): Partial<ProductFormValues> {
+  if (!initialData) {
+    return {
+      namaProduk: "",
+      categoryId: "",
+      harga: undefined,
+      hargaPromo: "",
+      hargaPromoColor: "#dc2626",
+      promoMulai: "",
+      promoSelesai: "",
+      berat: undefined,
+      deskripsi: "",
+      isNewArrival: false,
+      isRecommended: false,
+      genders: ["uniseks"],
+      detailInfo: "",
+      materialCareInfo: "",
+      shippingReturnInfo: "",
+      productionInfo: "",
+    };
+  }
+  return {
+    namaProduk: initialData.namaProduk,
+    categoryId: initialData.kategoriId,
+    harga: initialData.harga,
+    hargaPromo: initialData.hargaPromo ?? "",
+    hargaPromoColor: initialData.hargaPromoColor ?? "#dc2626",
+    promoMulai: initialData.promoMulai ?? "",
+    promoSelesai: initialData.promoSelesai ?? "",
+    berat: initialData.berat,
+    deskripsi: initialData.deskripsi,
+    isNewArrival: initialData.isNewArrival ?? false,
+    isRecommended: initialData.isRecommended ?? false,
+    genders: initialData.genders && initialData.genders.length > 0 ? initialData.genders : ["uniseks"],
+    detailInfo: initialData.detailInfo ?? "",
+    materialCareInfo: initialData.materialCareInfo ?? "",
+    shippingReturnInfo: initialData.shippingReturnInfo ?? "",
+    productionInfo: initialData.productionInfo ?? "",
+  };
+}
+
 export function ProductForm({ initialData, onSuccess }: ProductFormProps) {
   const categories = useAdminCategoryStore((s) => s.categories);
   const fetchCategories = useAdminCategoryStore((s) => s.fetchCategories);
@@ -65,6 +108,66 @@ export function ProductForm({ initialData, onSuccess }: ProductFormProps) {
   const showToast = useToastStore((s) => s.showToast);
 
   const [savedProduct, setSavedProduct] = useState<Product | undefined>(initialData);
+
+  // Ambil data produk terbaru dari server saat modal dibuka agar sub-komponen (foto, varian, fitur) selalu up-to-date
+  useEffect(() => {
+    if (!initialData?.id) return;
+    let cancelled = false;
+    productService
+      .getById(initialData.id)
+      .then((fresh) => {
+        if (!cancelled && fresh) {
+          setSavedProduct(fresh);
+          queueMicrotask(() => {
+            useAdminProductStore.setState((state) => ({
+              products: state.products.map((p) => (p.id === fresh.id ? fresh : p)),
+            }));
+          });
+        }
+      })
+      .catch(() => {
+        // Abaikan error fetch background, fallback initialData sudah aktif
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [initialData?.id]);
+
+  const handleImagesChange = (images: ProductImage[]) => {
+    setSavedProduct((prev) => (prev ? { ...prev, images } : prev));
+    const pid = initialData?.id || savedProduct?.id;
+    if (pid) {
+      queueMicrotask(() => {
+        useAdminProductStore.setState((state) => ({
+          products: state.products.map((p) => (p.id === pid ? { ...p, images } : p)),
+        }));
+      });
+    }
+  };
+
+  const handleVariantsChange = (variants: ProductVariant[]) => {
+    setSavedProduct((prev) => (prev ? { ...prev, variants } : prev));
+    const pid = initialData?.id || savedProduct?.id;
+    if (pid) {
+      queueMicrotask(() => {
+        useAdminProductStore.setState((state) => ({
+          products: state.products.map((p) => (p.id === pid ? { ...p, variants } : p)),
+        }));
+      });
+    }
+  };
+
+  const handleFeaturesChange = (features: ProductFeature[]) => {
+    setSavedProduct((prev) => (prev ? { ...prev, features } : prev));
+    const pid = initialData?.id || savedProduct?.id;
+    if (pid) {
+      queueMicrotask(() => {
+        useAdminProductStore.setState((state) => ({
+          products: state.products.map((p) => (p.id === pid ? { ...p, features } : p)),
+        }));
+      });
+    }
+  };
 
   useEffect(() => {
     if (categories.length === 0) fetchCategories();
@@ -76,30 +179,58 @@ export function ProductForm({ initialData, onSuccess }: ProductFormProps) {
     handleSubmit,
     setValue,
     watch,
+    reset,
     formState: { errors, isSubmitting },
   } = useForm<ProductFormValues>({
     resolver: zodResolver(productSchema),
-    defaultValues: initialData
-      ? {
-          namaProduk: initialData.namaProduk,
-          categoryId: initialData.kategoriId,
-          harga: initialData.harga,
-          hargaPromo: initialData.hargaPromo ?? "",
-          hargaPromoColor: initialData.hargaPromoColor ?? "#dc2626",
-          promoMulai: initialData.promoMulai ?? "",
-          promoSelesai: initialData.promoSelesai ?? "",
-          berat: initialData.berat,
-          deskripsi: initialData.deskripsi,
-          isNewArrival: initialData.isNewArrival ?? false,
-          isRecommended: initialData.isRecommended ?? false,
-          genders: initialData.genders && initialData.genders.length > 0 ? initialData.genders : ["uniseks"],
-          detailInfo: initialData.detailInfo ?? "",
-          materialCareInfo: initialData.materialCareInfo ?? "",
-          shippingReturnInfo: initialData.shippingReturnInfo ?? "",
-          productionInfo: initialData.productionInfo ?? "",
-        }
-      : { hargaPromoColor: "#dc2626", isNewArrival: false, isRecommended: false, genders: ["uniseks"] },
+    defaultValues: getInitialValues(initialData),
   });
+
+  const itemId = initialData ? String(initialData.id) : "new";
+  const formType = initialData ? "edit" : "create";
+
+  const {
+    hasDraft,
+    draftEnvelope,
+    isSaving: isDraftSaving,
+    lastSaved,
+    saveDraft,
+    clearDraft,
+    discardDraft,
+  } = useFormDraft<ProductFormValues>({
+    entity: "product",
+    formType,
+    itemId,
+    onRestore: (draftData) => {
+      reset({
+        ...getInitialValues(initialData),
+        ...draftData,
+      });
+    },
+    onDiscard: () => {
+      reset(getInitialValues(initialData));
+    },
+  });
+
+  // Autosave saat form berubah
+  useEffect(() => {
+    const subscription = watch((value) => {
+      saveDraft(value as ProductFormValues);
+    });
+    return () => subscription.unsubscribe();
+  }, [watch, saveDraft]);
+
+  // Lindungi proses pengiriman ke server jika admin merefresh atau menutup browser
+  useEffect(() => {
+    if (!isSubmitting) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "Proses penyimpanan produk sedang berlangsung ke server. Jika Anda merefresh atau menutup halaman, proses akan gagal.";
+      return e.returnValue;
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [isSubmitting]);
 
   const selectedGenders = watch("genders") ?? [];
 
@@ -132,6 +263,7 @@ export function ProductForm({ initialData, onSuccess }: ProductFormProps) {
         showToast("Produk berhasil ditambahkan");
       }
 
+      clearDraft();
       setSavedProduct(product);
       if (!initialData) {
         // Produk baru: biarkan admin lanjut menambahkan foto/varian/pasangan sebelum menutup modal.
@@ -151,6 +283,21 @@ export function ProductForm({ initialData, onSuccess }: ProductFormProps) {
 
   return (
     <div className="space-y-5">
+      {isSubmitting && (
+        <div className="flex items-center gap-2 rounded-lg bg-amber-50 border border-amber-200 p-3 text-xs text-amber-800 animate-pulse">
+          <span className="h-2 w-2 rounded-full bg-amber-500 animate-ping" />
+          <p className="font-semibold">
+            Sedang menyimpan data produk ke server... Mohon jangan menutup modal atau merefresh halaman agar proses tidak gagal.
+          </p>
+        </div>
+      )}
+
+      <DraftAlertBanner
+        hasDraft={hasDraft}
+        savedAt={draftEnvelope?.savedAt}
+        onDiscard={discardDraft}
+        fileNotice={false}
+      />
       <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
         <Section title="Informasi Produk">
           <FormInput label="Nama" placeholder="Nama produk" {...register("namaProduk")} error={errors.namaProduk?.message} />
@@ -303,24 +450,32 @@ export function ProductForm({ initialData, onSuccess }: ProductFormProps) {
           </div>
         </Section>
 
-        <button
-          type="submit"
-          disabled={isSubmitting}
-          className="w-full rounded-full bg-neutral-900 py-3 text-sm font-semibold text-white disabled:opacity-60"
-        >
-          {isSubmitting ? "Menyimpan..." : savedProduct ? "Simpan Perubahan" : "Simpan & Lanjut Kelola Foto/Varian"}
-        </button>
+        <div className="flex items-center justify-between gap-3 pt-2">
+          <DraftSaveIndicator isSaving={isDraftSaving} lastSaved={lastSaved} hasDraft={hasDraft} />
+          <button
+            type="submit"
+            disabled={isSubmitting}
+            className="rounded-full bg-neutral-900 px-6 py-2.5 text-sm font-semibold text-white disabled:opacity-60"
+          >
+            {isSubmitting ? "Menyimpan..." : savedProduct ? "Simpan Perubahan" : "Simpan & Lanjut Kelola Foto/Varian"}
+          </button>
+        </div>
       </form>
 
       {savedProduct && (
         <div className="space-y-5 border-t border-neutral-100 pt-5">
           <Section title="Variant (Warna, SKU, Ukuran, Stok, Gallery)">
-            <VariantManager productId={savedProduct.id} initialVariants={savedProduct.variants} />
+            <VariantManager
+              productId={savedProduct.id}
+              initialVariants={savedProduct.variants}
+              onVariantsChange={handleVariantsChange}
+            />
             <div className="border-t border-neutral-100 pt-4">
               <ProductPhotoManager
                 productId={savedProduct.id}
                 variants={savedProduct.variants}
                 initialImages={savedProduct.images}
+                onImagesChange={handleImagesChange}
               />
             </div>
           </Section>
@@ -330,6 +485,7 @@ export function ProductForm({ initialData, onSuccess }: ProductFormProps) {
               key={savedProduct.id}
               productId={savedProduct.id}
               initialFeatures={savedProduct.features ?? []}
+              onFeaturesChange={handleFeaturesChange}
             />
           </Section>
 

@@ -145,13 +145,18 @@ export const productService = {
   },
 
   /** warna diisi -> upload/ganti foto utama khusus warna itu. Kosongkan untuk foto galeri umum. */
-  async uploadImage(productId: string, file: File, options: { sortOrder?: number; warna?: string } = {}) {
+  async uploadImage(
+    productId: string,
+    file: File,
+    options: { sortOrder?: number; warna?: string; signal?: AbortSignal } = {}
+  ) {
     const formData = new FormData();
     formData.append("image", file);
     formData.append("sortOrder", String(options.sortOrder ?? 0));
     if (options.warna) formData.append("warna", options.warna);
     const { data } = await apiClient.post(`/products/${productId}/images`, formData, {
       headers: { "Content-Type": "multipart/form-data" },
+      signal: options.signal,
     });
     return data.data;
   },
@@ -165,7 +170,7 @@ export const productService = {
 
   async addFeature(
     productId: string,
-    payload: { file: File; deskripsi: string; sortOrder?: number }
+    payload: { file: File; deskripsi: string; sortOrder?: number; signal?: AbortSignal }
   ) {
     const formData = new FormData();
     formData.append("image", payload.file);
@@ -173,6 +178,7 @@ export const productService = {
     if (payload.sortOrder !== undefined) formData.append("sortOrder", String(payload.sortOrder));
     const { data } = await apiClient.post<ApiResponse<ProductFeature>>(`/products/${productId}/features`, formData, {
       headers: { "Content-Type": "multipart/form-data" },
+      signal: payload.signal,
     });
     return data.data;
   },

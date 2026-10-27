@@ -1,9 +1,13 @@
+"use client";
+
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Instagram, Facebook, Youtube } from "lucide-react";
 import { Container } from "@/components/ui/Container";
 import { Logo } from "@/components/ui/Logo";
 import { ROUTES } from "@/constants/routes";
 import { categoryService } from "@/services/categoryService";
+import { Category } from "@/types/product";
 
 const SUPPORT_LINKS = [
   { label: "Tentang Kami", href: ROUTES.tentangKami },
@@ -16,14 +20,29 @@ const SUPPORT_LINKS = [
 
 /**
  * Footer global dipakai lewat MainLayout di seluruh halaman shop/profile.
- * Server Component: daftar kategori diambil langsung dari Category API supaya
- * kolom "Kategori Toko" selalu mengikuti data kategori terbaru di database
- * (bukan daftar statis lagi). Tiap kategori mengarah ke halaman Produk dengan
- * filter kategori tersebut langsung aktif.
+ * Menggunakan useEffect agar dapat dirender dengan aman baik di Server Component
+ * maupun di dalam Client Component (misalnya NotFoundView di dalam AuthGuard).
  */
-export async function Footer() {
+export function Footer() {
   const year = new Date().getFullYear();
-  const categories = await categoryService.getAll().catch(() => []);
+  const [categories, setCategories] = useState<Category[]>([]);
+
+  useEffect(() => {
+    let isCancelled = false;
+    categoryService
+      .getAll()
+      .then((data) => {
+        if (!isCancelled && Array.isArray(data)) {
+          setCategories(data);
+        }
+      })
+      .catch(() => {
+        if (!isCancelled) setCategories([]);
+      });
+    return () => {
+      isCancelled = true;
+    };
+  }, []);
 
   const kategoriLinks = [
     { label: "New Arrivals", href: ROUTES.produkNewArrival },

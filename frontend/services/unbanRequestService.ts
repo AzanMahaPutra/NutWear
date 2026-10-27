@@ -16,6 +16,13 @@ export interface UnbanRequest {
   processedAt: string | null;
 }
 
+export interface UnbanRequestListMeta {
+  page: number;
+  limit: number;
+  total: number;
+  totalPages: number;
+}
+
 /**
  * Service Pengajuan Unban — dipakai user yang dibanned (ProfileView) untuk
  * mengajukan permohonan, dan Admin (halaman "Permohonan Unban") untuk
@@ -35,9 +42,30 @@ export const unbanRequestService = {
   },
 
   // --- Admin ---
-  async getAll() {
-    const { data } = await apiClient.get<ApiResponse<UnbanRequest[]>>("/unban-requests");
-    return data.data;
+  // UPDATE 09 — search (nama/username & email, dicocokkan backend) + filter status + pagination server-side.
+  async getRequests(params: {
+    search?: string;
+    status?: UnbanRequestStatus;
+    page?: number;
+    limit?: number;
+    signal?: AbortSignal;
+  } = {}) {
+    const { search, status, page = 1, limit = 10, signal } = params;
+    const { data } = await apiClient.get<ApiResponse<UnbanRequest[]>>("/unban-requests", {
+      params: { ...(search ? { search } : {}), ...(status ? { status } : {}), page, limit },
+      signal,
+    });
+    const meta = (data.meta ?? {}) as Partial<UnbanRequestListMeta>;
+    const items = data.data ?? [];
+    return {
+      items,
+      meta: {
+        page: meta.page ?? page,
+        limit: meta.limit ?? limit,
+        total: meta.total ?? items.length,
+        totalPages: meta.totalPages ?? 1,
+      } satisfies UnbanRequestListMeta,
+    };
   },
 
   async approve(id: string) {
@@ -47,6 +75,12 @@ export const unbanRequestService = {
 
   async reject(id: string) {
     const { data } = await apiClient.patch<ApiResponse<UnbanRequest>>(`/unban-requests/${id}/reject`);
+    return data.data;
+  },
+
+  /** UPDATE 09 — hapus permohonan yang sudah diproses (backend menolak yang masih "menunggu"). */
+  async remove(id: string) {
+    const { data } = await apiClient.delete<ApiResponse<{ id: string }>>(`/unban-requests/${id}`);
     return data.data;
   },
 };

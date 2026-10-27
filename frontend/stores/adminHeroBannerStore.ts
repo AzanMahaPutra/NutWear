@@ -10,12 +10,15 @@ interface AdminHeroBannerState {
   updateHeroBanner: (id: string, payload: Partial<HeroBannerFormPayload>) => Promise<void>;
   deleteHeroBanner: (id: string) => Promise<void>;
   toggleActive: (id: string, current: boolean) => Promise<void>;
-  moveHeroBanner: (id: string, direction: "up" | "down") => Promise<void>;
+  isReordering: boolean;
+  /** Simpan urutan baru (id hero banner sudah dalam urutan hasil drag & drop) dalam satu request. */
+  reorderHeroBanners: (orderedIds: string[]) => Promise<void>;
 }
 
 export const useAdminHeroBannerStore = create<AdminHeroBannerState>((set, get) => ({
   heroBanners: [],
   isLoading: false,
+  isReordering: false,
 
   fetchHeroBanners: async () => {
     set({ isLoading: true });
@@ -51,26 +54,37 @@ export const useAdminHeroBannerStore = create<AdminHeroBannerState>((set, get) =
     revalidateHomepage();
   },
 
-  moveHeroBanner: async (id, direction) => {
-    const sorted = [...get().heroBanners].sort((a, b) => a.sortOrder - b.sortOrder);
-    const index = sorted.findIndex((b) => b.id === id);
-    if (index === -1) return;
+  reorderHeroBanners: async (orderedIds) => {
+    // Guard: selagi satu penyimpanan urutan berjalan, request lain diabaikan
+    // (UI juga mengunci drag lewat isReordering) supaya tidak ada request bentrok.
+    if (get().isReordering) return;
 
-    const targetIndex = direction === "up" ? index - 1 : index + 1;
-    if (targetIndex < 0 || targetIndex >= sorted.length) return;
+    const current = [...get().heroBanners].sort((a, b) => a.sortOrder - b.sortOrder).map((x) => x.id);
+    if (current.length === orderedIds.length && current.every((id, i) => id === orderedIds[i])) return;
 
-    const current = sorted[index];
-    const target = sorted[targetIndex];
+    const previousOrder = new Map(get().heroBanners.map((x) => [x.id, x.sortOrder]));
+    const newOrder = new Map(orderedIds.map((id, index) => [id, index]));
 
-    // Tukar sortOrder dua hero banner yang bersebelahan saja. Request dikirim
-    // dulu ke server; state lokal baru diperbarui setelah server mengonfirmasi
-    // berhasil, supaya urutan di UI tidak berubah kalau penyimpanan gagal.
-    const updated = await heroBannerService.reorder([
-      { id: current.id, sortOrder: target.sortOrder },
-      { id: target.id, sortOrder: current.sortOrder },
-    ]);
+    // Tampilan langsung berubah (optimistic); server dihubungi SEKALI dengan urutan akhir.
+    set({
+      isReordering: true,
+      heroBanners: get().heroBanners.map((x) => ({ ...x, sortOrder: newOrder.get(x.id) ?? x.sortOrder })),
+    });
 
-    set({ heroBanners: updated });
-    revalidateHomepage();
+    try {
+      const saved = await heroBannerService.reorder(orderedIds);
+      // Hanya salin sortOrder dari server (bukan seluruh daftar) agar perubahan lain
+      // yang selesai bersamaan (mis. toggle status) tidak tertimpa data lama.
+      const savedOrder = new Map(saved.map((x) => [x.id, x.sortOrder]));
+      set({ heroBanners: get().heroBanners.map((x) => ({ ...x, sortOrder: savedOrder.get(x.id) ?? x.sortOrder })) });
+      revalidateHomepage();
+    } catch (err) {
+      // Gagal -> kembalikan urutan lama. 409 = data server sudah berubah, muat ulang.
+      set({ heroBanners: get().heroBanners.map((x) => ({ ...x, sortOrder: previousOrder.get(x.id) ?? x.sortOrder })) });
+      if ((err as { response?: { status?: number } })?.response?.status === 409) await get().fetchHeroBanners().catch(() => null);
+      throw err;
+    } finally {
+      set({ isReordering: false });
+    }
   },
 }));

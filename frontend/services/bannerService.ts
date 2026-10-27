@@ -23,6 +23,7 @@ export interface Banner {
     color: string;
     heading: HeadingLevel;
     weight: FontWeight;
+    maxWidth?: number;
   };
   subtitle: {
     text: string | null;
@@ -79,6 +80,7 @@ export interface BannerFormPayload {
   titleColor?: string;
   titleHeading?: HeadingLevel;
   titleWeight?: FontWeight;
+  titleMaxWidth?: number;
 
   subtitleText?: string;
   subtitleColor?: string;
@@ -163,8 +165,9 @@ export const bannerService = {
     await apiClient.delete(`/banners/${id}`);
   },
 
-  async reorder(order: { id: string; sortOrder: number }[]) {
-    const { data } = await apiClient.patch<ApiResponse<Banner[]>>("/banners/reorder", { order });
+  /** Simpan urutan akhir: SEMUA id dalam urutan baru, satu request atomik (sort_order = posisi array). */
+  async reorder(orderedIds: string[]) {
+    const { data } = await apiClient.patch<ApiResponse<Banner[]>>("/banners/reorder", { orderedIds });
     return data.data;
   },
 };

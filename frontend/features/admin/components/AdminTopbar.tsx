@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect } from "react";
 import { User } from "lucide-react";
 import { useAuthStore } from "@/stores/authStore";
 
@@ -13,6 +14,13 @@ interface AdminTopbarProps {
  */
 export function AdminTopbar({ title }: AdminTopbarProps) {
   const user = useAuthStore((s) => s.user);
+
+  // Judul tab diatur di sini (hanya dirender untuk admin yang sah), bukan lewat
+  // `metadata` server, supaya HTML yang dikirim ke pengunjung lain tidak memuat
+  // judul khas panel admin.
+  useEffect(() => {
+    document.title = `${title} | NutWear`;
+  }, [title]);
 
   return (
     <header className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-100 bg-white px-4 py-4 sm:px-6">

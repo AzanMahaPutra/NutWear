@@ -12,6 +12,7 @@ import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { getApiErrorMessage } from "@/lib/apiTypes";
 import { formatDate } from "@/utils/formatDate";
 import { cn } from "@/utils/cn";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { ReviewReplyModal } from "@/features/admin/components/ReviewReplyModal";
 
 interface AdminReviewItem {
@@ -86,6 +87,12 @@ export function ReviewManagementView() {
   const [replyingReview, setReplyingReview] = useState<AdminReviewItem | null>(null);
   const showToast = useToastStore((s) => s.showToast);
 
+  // State konfirmasi Hapus Ulasan & Moderasi Status (Tampilkan/Sembunyikan)
+  const [reviewToDelete, setReviewToDelete] = useState<AdminReviewItem | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [reviewToToggle, setReviewToToggle] = useState<AdminReviewItem | null>(null);
+  const [isToggling, setIsToggling] = useState(false);
+
   // UPDATE — Filter Kategori: dropdown diisi dari Category API sungguhan (bukan
   // ditulis manual), pakai store yang sama persis dengan halaman Produk Admin
   // supaya konsisten & tidak ada request tambahan kalau store ini sudah pernah dimuat.
@@ -111,27 +118,35 @@ export function ReviewManagementView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ratingFilter, categoryFilter, debouncedSearch]);
 
-  async function handleDelete(id: string) {
+  async function handleConfirmDelete() {
+    if (!reviewToDelete || isDeleting) return;
+    setIsDeleting(true);
     try {
-      await reviewService.remove(id);
-      setReviews((prev) => prev.filter((r) => r.id !== id));
-      showToast("Ulasan dihapus");
+      await reviewService.remove(reviewToDelete.id);
+      setReviews((prev) => prev.filter((r) => r.id !== reviewToDelete.id));
+      showToast("Ulasan berhasil dihapus");
+      setReviewToDelete(null);
     } catch (err) {
-      showToast(getApiErrorMessage(err), "error");
+      showToast(getApiErrorMessage(err, "Gagal menghapus ulasan"), "error");
+    } finally {
+      setIsDeleting(false);
     }
   }
 
-  // UPDATE — Moderasi Review: sembunyikan/tampilkan review tanpa menghapusnya
-  // dari database. Status baru langsung dipakai untuk update state lokal
-  // supaya badge & tombol di tabel langsung berubah tanpa perlu refetch.
-  async function handleToggleStatus(review: AdminReviewItem) {
-    const nextStatus: ReviewStatus = review.status === "ditampilkan" ? "disembunyikan" : "ditampilkan";
+  // UPDATE — Moderasi Review: sembunyikan/tampilkan review setelah konfirmasi
+  async function handleConfirmToggleStatus() {
+    if (!reviewToToggle || isToggling) return;
+    const nextStatus: ReviewStatus = reviewToToggle.status === "ditampilkan" ? "disembunyikan" : "ditampilkan";
+    setIsToggling(true);
     try {
-      const updated = await reviewService.updateStatus(review.id, nextStatus);
-      setReviews((prev) => prev.map((r) => (r.id === review.id ? { ...r, status: updated.status } : r)));
-      showToast(updated.status === "disembunyikan" ? "Ulasan disembunyikan" : "Ulasan ditampilkan kembali");
+      const updated = await reviewService.updateStatus(reviewToToggle.id, nextStatus);
+      setReviews((prev) => prev.map((r) => (r.id === reviewToToggle.id ? { ...r, status: updated.status } : r)));
+      showToast(updated.status === "disembunyikan" ? "Ulasan berhasil disembunyikan" : "Ulasan berhasil ditampilkan kembali");
+      setReviewToToggle(null);
     } catch (err) {
-      showToast(getApiErrorMessage(err), "error");
+      showToast(getApiErrorMessage(err, "Gagal mengubah status ulasan"), "error");
+    } finally {
+      setIsToggling(false);
     }
   }
 
@@ -269,8 +284,9 @@ export function ReviewManagementView() {
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => handleToggleStatus(r)}
-                  className="flex items-center gap-1.5 rounded-md border border-neutral-200 px-2.5 py-1.5 text-xs font-semibold text-neutral-600 transition-colors hover:bg-neutral-100"
+                  onClick={() => setReviewToToggle(r)}
+                  disabled={(isToggling && reviewToToggle?.id === r.id) || (isDeleting && reviewToDelete?.id === r.id)}
+                  className="flex items-center gap-1.5 rounded-md border border-neutral-200 px-2.5 py-1.5 text-xs font-semibold text-neutral-600 transition-colors hover:bg-neutral-100 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {r.status === "disembunyikan" ? (
                     <>
@@ -287,7 +303,8 @@ export function ReviewManagementView() {
                 <button
                   type="button"
                   onClick={() => setReplyingReview(r)}
-                  className="flex items-center gap-1.5 rounded-md border border-neutral-200 px-2.5 py-1.5 text-xs font-semibold text-neutral-600 transition-colors hover:bg-neutral-100"
+                  disabled={(isToggling && reviewToToggle?.id === r.id) || (isDeleting && reviewToDelete?.id === r.id)}
+                  className="flex items-center gap-1.5 rounded-md border border-neutral-200 px-2.5 py-1.5 text-xs font-semibold text-neutral-600 transition-colors hover:bg-neutral-100 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {r.adminReply ? (
                     <>
@@ -299,11 +316,107 @@ export function ReviewManagementView() {
                     </>
                   )}
                 </button>
-                <RowActions onDelete={() => handleDelete(r.id)} />
+                <RowActions
+                  onDelete={() => setReviewToDelete(r)}
+                  disabled={(isDeleting && reviewToDelete?.id === r.id) || (isToggling && reviewToToggle?.id === r.id)}
+                />
               </div>
             ),
           },
         ]}
+      />
+
+      {/* Dialog Konfirmasi Hapus Ulasan */}
+      <ConfirmDialog
+        open={Boolean(reviewToDelete)}
+        onClose={() => {
+          if (!isDeleting) setReviewToDelete(null);
+        }}
+        title="Hapus Ulasan"
+        description={
+          reviewToDelete ? (
+            <div className="space-y-2">
+              <p>Apakah Anda yakin ingin menghapus ulasan ini secara permanen?</p>
+              <div className="rounded-lg bg-neutral-50 p-3 text-xs border border-neutral-100 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-neutral-900 text-sm">{reviewToDelete.userName}</span>
+                  <RatingStars rating={reviewToDelete.rating} />
+                </div>
+                <p className="text-neutral-500">
+                  Produk: <strong className="text-neutral-700">{reviewToDelete.productName ?? "-"}</strong>
+                  {reviewToDelete.productSku && <span> (SKU: {reviewToDelete.productSku})</span>}
+                </p>
+                <p className="text-neutral-700 italic border-l-2 border-neutral-300 pl-2 line-clamp-3">
+                  &ldquo;{reviewToDelete.comment}&rdquo;
+                </p>
+              </div>
+              <p className="text-xs text-red-600">
+                Ulasan beserta penilaian ini akan dihapus permanen dari sistem dan tidak dapat dipulihkan.
+              </p>
+            </div>
+          ) : ""
+        }
+        confirmLabel="Ya, Hapus"
+        cancelLabel="Batal"
+        variant="danger"
+        isLoading={isDeleting}
+        onConfirm={handleConfirmDelete}
+      />
+
+      {/* Dialog Konfirmasi Update Status Ulasan (Moderasi) */}
+      <ConfirmDialog
+        open={Boolean(reviewToToggle)}
+        onClose={() => {
+          if (!isToggling) setReviewToToggle(null);
+        }}
+        title={reviewToToggle?.status === "ditampilkan" ? "Sembunyikan Ulasan" : "Tampilkan Ulasan"}
+        description={
+          reviewToToggle ? (
+            <div className="space-y-2">
+              <p>
+                Konfirmasi perubahan status moderasi untuk ulasan dari <strong>{reviewToToggle.userName}</strong>:
+              </p>
+              <div className="rounded-lg bg-neutral-50 p-3 text-xs border border-neutral-100 space-y-1.5">
+                <div className="flex items-center gap-2">
+                  <span className="text-neutral-500">Status saat ini:</span>
+                  <span
+                    className={cn(
+                      "font-semibold rounded px-1.5 py-0.5",
+                      reviewToToggle.status === "ditampilkan" ? "bg-emerald-100 text-emerald-800" : "bg-neutral-200 text-neutral-700"
+                    )}
+                  >
+                    {STATUS_LABEL[reviewToToggle.status]}
+                  </span>
+                  <span className="text-neutral-400">&rarr;</span>
+                  <span
+                    className={cn(
+                      "font-semibold rounded px-1.5 py-0.5",
+                      reviewToToggle.status === "ditampilkan" ? "bg-neutral-200 text-neutral-700" : "bg-emerald-100 text-emerald-800"
+                    )}
+                  >
+                    {reviewToToggle.status === "ditampilkan" ? STATUS_LABEL["disembunyikan"] : STATUS_LABEL["ditampilkan"]}
+                  </span>
+                </div>
+                <p className="text-neutral-500">
+                  Produk: <strong className="text-neutral-700">{reviewToToggle.productName ?? "-"}</strong>
+                </p>
+                <p className="text-neutral-700 italic border-l-2 border-neutral-300 pl-2 line-clamp-2">
+                  &ldquo;{reviewToToggle.comment}&rdquo;
+                </p>
+                <p className="text-neutral-600 pt-1">
+                  {reviewToToggle.status === "ditampilkan"
+                    ? "Ulasan akan disembunyikan dari halaman produk publik dan tidak dapat dilihat oleh calon pembeli."
+                    : "Ulasan akan ditampilkan kembali secara publik di halaman ulasan produk."}
+                </p>
+              </div>
+            </div>
+          ) : ""
+        }
+        confirmLabel={reviewToToggle?.status === "ditampilkan" ? "Ya, Sembunyikan" : "Ya, Tampilkan"}
+        cancelLabel="Batal"
+        variant={reviewToToggle?.status === "ditampilkan" ? "danger" : "default"}
+        isLoading={isToggling}
+        onConfirm={handleConfirmToggleStatus}
       />
 
       <ReviewReplyModal review={replyingReview} onClose={() => setReplyingReview(null)} onSaved={handleReplySaved} />

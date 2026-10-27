@@ -28,12 +28,15 @@ export async function CategoryGrid() {
         Produk
       </h2>
 
-      <div className="grid grid-cols-2 gap-x-6 gap-y-10 sm:grid-cols-4">
+      {/* UPDATE 05 — flex-wrap + justify-center: baris terakhir yang tidak penuh berada di
+          tengah. Lebar item = lebar kolom grid lama (2 kolom mobile, 4 kolom mulai sm, gap-x-6),
+          jadi ukuran dan jumlah kolom tidak berubah. */}
+      <div className="flex flex-wrap justify-center gap-x-6 gap-y-10">
         {categories.map((category) => (
           <Link
             key={category.id}
             href={ROUTES.kategoriDetail(category.id)}
-            className="group flex flex-col items-center gap-3 text-center"
+            className="group flex w-[calc(50%-0.75rem)] flex-col items-center gap-3 text-center sm:w-[calc(25%-1.125rem)]"
           >
             <div className="relative aspect-square w-full max-w-[180px] overflow-hidden rounded-lg bg-neutral-50 transition-transform group-hover:scale-105">
               {category.imageUrl ? (

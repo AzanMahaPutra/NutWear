@@ -8,7 +8,10 @@ export default function robots(): MetadataRoute.Robots {
       {
         userAgent: "*",
         allow: "/",
-        disallow: ["/admin", "/checkout", "/profile"],
+        // "/admin" sengaja TIDAK dicantumkan: robots.txt bersifat publik dan akan
+        // membocorkan keberadaan panel. Halaman admin dilindungi `noindex` (lihat
+        // app/admin/layout.tsx) dan tampil sebagai 404 bagi pengunjung.
+        disallow: ["/checkout", "/profile"],
       },
     ],
     sitemap: `${baseUrl}/sitemap.xml`,

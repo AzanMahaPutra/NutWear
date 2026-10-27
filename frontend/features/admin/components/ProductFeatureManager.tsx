@@ -1,15 +1,18 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useRef, useEffect } from "react";
 import { Pencil, Trash2, Check, X, ArrowUp, ArrowDown, Plus } from "lucide-react";
 import { ProductFeature } from "@/types/product";
 import { productService } from "@/services/productService";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { useToastStore } from "@/stores/toastStore";
 import { getApiErrorMessage } from "@/lib/apiTypes";
+import { useFormDraft, DraftAlertBanner, DraftSaveIndicator } from "@/hooks/useFormDraft";
 
 interface ProductFeatureManagerProps {
   productId: string;
   initialFeatures: ProductFeature[];
+  onFeaturesChange?: (features: ProductFeature[]) => void;
 }
 
 interface EditableFields {
@@ -34,26 +37,85 @@ interface EditableFields {
  * Naik/turun bekerja dengan menukar nilai sortOrder dua fitur yang
  * bersebelahan lewat dua panggilan PUT /products/features/:featureId.
  */
-export function ProductFeatureManager({ productId, initialFeatures }: ProductFeatureManagerProps) {
+export function ProductFeatureManager({ productId, initialFeatures, onFeaturesChange }: ProductFeatureManagerProps) {
   const [features, setFeatures] = useState(
     [...initialFeatures].sort((a, b) => a.sortOrder - b.sortOrder)
   );
+
+  // Sync state features saat initialFeatures dari server/parent diperbarui
+  useEffect(() => {
+    setFeatures([...initialFeatures].sort((a, b) => a.sortOrder - b.sortOrder));
+  }, [initialFeatures]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editValues, setEditValues] = useState<EditableFields | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [isDeleting, setIsDeleting] = useState<string | null>(null);
+  const [featureToDelete, setFeatureToDelete] = useState<ProductFeature | null>(null);
   const [isReordering, setIsReordering] = useState(false);
 
   const [newDeskripsi, setNewDeskripsi] = useState("");
   const [newFile, setNewFile] = useState<File | null>(null);
   const [newPreviewUrl, setNewPreviewUrl] = useState<string | null>(null);
   const [isAdding, setIsAdding] = useState(false);
+  const addAbortRef = useRef<AbortController | null>(null);
+
+  const {
+    hasDraft,
+    draftEnvelope,
+    restoredFiles,
+    isSaving: isDraftSaving,
+    lastSaved,
+    saveDraft,
+    clearDraft,
+    discardDraft,
+  } = useFormDraft<{ deskripsi: string }>({
+    entity: "product-feature",
+    formType: "create",
+    itemId: productId,
+    onRestore: (draftData, files) => {
+      if (typeof draftData?.deskripsi === "string") {
+        setNewDeskripsi(draftData.deskripsi);
+      }
+      if (files?.featureImage) {
+        setNewFile(files.featureImage);
+        setNewPreviewUrl(URL.createObjectURL(files.featureImage));
+      }
+    },
+    onDiscard: () => {
+      setNewDeskripsi("");
+      setNewFile(null);
+      setNewPreviewUrl(null);
+    },
+  });
 
   const showToast = useToastStore((s) => s.showToast);
+
+  // Lindungi proses pengiriman ke server jika admin merefresh atau menutup browser
+  useEffect(() => {
+    if (!isAdding) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "Proses penambahan fitur sedang berlangsung ke server. Jika Anda merefresh atau menutup halaman, proses akan gagal.";
+      return e.returnValue;
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => {
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+      if (addAbortRef.current) {
+        addAbortRef.current.abort();
+      }
+    };
+  }, [isAdding]);
 
   function handleNewFileChange(file: File | null) {
     setNewFile(file);
     setNewPreviewUrl(file ? URL.createObjectURL(file) : null);
+    saveDraft({ deskripsi: newDeskripsi }, { featureImage: file });
+  }
+
+  function handleNewDeskripsiChange(val: string) {
+    setNewDeskripsi(val);
+    saveDraft({ deskripsi: val });
   }
 
   async function handleAddFeature() {
@@ -66,20 +128,32 @@ export function ProductFeatureManager({ productId, initialFeatures }: ProductFea
       return;
     }
     setIsAdding(true);
+    const abortCtrl = new AbortController();
+    addAbortRef.current = abortCtrl;
     try {
       const feature = await productService.addFeature(productId, {
         file: newFile,
         deskripsi: newDeskripsi.trim(),
         sortOrder: features.length,
+        signal: abortCtrl.signal,
       });
-      setFeatures((prev) => [...prev, feature]);
+      const next = [...features, feature];
+      setFeatures(next);
+      onFeaturesChange?.(next);
+      clearDraft();
       setNewDeskripsi("");
-      handleNewFileChange(null);
+      setNewFile(null);
+      setNewPreviewUrl(null);
       showToast("Fitur produk berhasil ditambahkan");
-    } catch (err) {
-      showToast(getApiErrorMessage(err), "error");
+    } catch (err: any) {
+      if (err?.name === "CanceledError" || err?.name === "AbortError") {
+        showToast("Proses upload fitur dibatalkan", "error");
+      } else {
+        showToast(getApiErrorMessage(err), "error");
+      }
     } finally {
       setIsAdding(false);
+      addAbortRef.current = null;
     }
   }
 
@@ -105,7 +179,9 @@ export function ProductFeatureManager({ productId, initialFeatures }: ProductFea
         deskripsi: editValues.deskripsi.trim(),
         file: editValues.file ?? undefined,
       });
-      setFeatures((prev) => prev.map((f) => (f.id === featureId ? updated : f)));
+      const next = features.map((f) => (f.id === featureId ? updated : f));
+      setFeatures(next);
+      onFeaturesChange?.(next);
       showToast("Fitur produk berhasil diperbarui");
       cancelEdit();
     } catch (err) {
@@ -115,14 +191,28 @@ export function ProductFeatureManager({ productId, initialFeatures }: ProductFea
     }
   }
 
-  async function handleDeleteFeature(featureId: string) {
-    setIsDeleting(featureId);
+  async function handleConfirmDeleteFeature() {
+    if (!featureToDelete || isDeleting) return;
+    setIsDeleting(featureToDelete.id);
     try {
-      await productService.removeFeature(featureId);
-      setFeatures((prev) => prev.filter((f) => f.id !== featureId));
+      await productService.removeFeature(featureToDelete.id);
+      const next = features.filter((f) => f.id !== featureToDelete.id);
+      setFeatures(next);
+      onFeaturesChange?.(next);
       showToast("Fitur produk berhasil dihapus");
-    } catch (err) {
-      showToast(getApiErrorMessage(err), "error");
+      setFeatureToDelete(null);
+    } catch (err: any) {
+      const status = err?.response?.status;
+      const msg = getApiErrorMessage(err, "Gagal menghapus fitur");
+      if (status === 404 || /tidak ditemukan|not found/i.test(msg)) {
+        const next = features.filter((f) => f.id !== featureToDelete.id);
+        setFeatures(next);
+        onFeaturesChange?.(next);
+        showToast("Fitur produk sudah terhapus di server, tampilan disinkronkan.");
+        setFeatureToDelete(null);
+      } else {
+        showToast(msg, "error");
+      }
     } finally {
       setIsDeleting(null);
     }
@@ -140,12 +230,12 @@ export function ProductFeatureManager({ productId, initialFeatures }: ProductFea
         productService.updateFeature(current.id, { sortOrder: target.sortOrder }),
         productService.updateFeature(target.id, { sortOrder: current.sortOrder }),
       ]);
-      setFeatures((prev) => {
-        const next = [...prev];
-        next[index] = updatedTarget;
-        next[targetIndex] = updatedCurrent;
-        return next.sort((a, b) => a.sortOrder - b.sortOrder);
-      });
+      const next = [...features];
+      next[index] = updatedTarget;
+      next[targetIndex] = updatedCurrent;
+      const sorted = next.sort((a, b) => a.sortOrder - b.sortOrder);
+      setFeatures(sorted);
+      onFeaturesChange?.(sorted);
     } catch (err) {
       showToast(getApiErrorMessage(err), "error");
     } finally {
@@ -256,10 +346,10 @@ export function ProductFeatureManager({ productId, initialFeatures }: ProductFea
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleDeleteFeature(feature.id)}
+                          onClick={() => setFeatureToDelete(feature)}
                           disabled={isDeleting === feature.id}
                           aria-label="Hapus fitur"
-                          className="rounded-md border border-red-200 p-1 text-red-500 hover:bg-white disabled:opacity-60"
+                          className="rounded-md border border-red-200 p-1 text-red-500 hover:bg-white disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                           <Trash2 className="h-3 w-3" />
                         </button>
@@ -274,7 +364,25 @@ export function ProductFeatureManager({ productId, initialFeatures }: ProductFea
       )}
 
       <div className="rounded-lg border border-neutral-200 p-3">
-        <h5 className="mb-2 text-xs font-bold text-neutral-900">Tambah Fitur Baru</h5>
+        {isAdding && (
+          <div className="mb-3 flex items-center gap-2 rounded-lg bg-amber-50 border border-amber-200 p-2.5 text-xs text-amber-800 animate-pulse">
+            <span className="h-2 w-2 rounded-full bg-amber-500 animate-ping" />
+            <p className="font-semibold">
+              Sedang mengunggah fitur dan gambar ke server... Mohon jangan menutup modal atau merefresh halaman agar proses tidak gagal.
+            </p>
+          </div>
+        )}
+
+        <DraftAlertBanner
+          hasDraft={hasDraft}
+          savedAt={draftEnvelope?.savedAt}
+          onDiscard={discardDraft}
+          hasRestoredFiles={Boolean(restoredFiles?.featureImage || newFile)}
+        />
+        <div className="mb-2 flex items-center justify-between">
+          <h5 className="text-xs font-bold text-neutral-900">Tambah Fitur Baru</h5>
+          <DraftSaveIndicator isSaving={isDraftSaving} lastSaved={lastSaved} hasDraft={hasDraft} />
+        </div>
         <div className="flex gap-2">
           <div className="h-16 w-16 shrink-0 overflow-hidden rounded-md border border-neutral-200 bg-neutral-50">
             {newPreviewUrl ? (
@@ -295,7 +403,7 @@ export function ProductFeatureManager({ productId, initialFeatures }: ProductFea
             />
             <textarea
               value={newDeskripsi}
-              onChange={(e) => setNewDeskripsi(e.target.value)}
+              onChange={(e) => handleNewDeskripsiChange(e.target.value)}
               placeholder="Deskripsi fitur"
               rows={2}
               className="w-full rounded-md border border-neutral-200 px-2 py-1.5 text-xs outline-none"
@@ -312,6 +420,39 @@ export function ProductFeatureManager({ productId, initialFeatures }: ProductFea
           {isAdding ? "Menambahkan..." : "+ Tambah Fitur"}
         </button>
       </div>
+
+      {/* Dialog Konfirmasi Hapus Fitur Produk */}
+      <ConfirmDialog
+        open={Boolean(featureToDelete)}
+        onClose={() => {
+          if (!isDeleting) setFeatureToDelete(null);
+        }}
+        title="Hapus Fitur Produk"
+        description={
+          featureToDelete ? (
+            <div className="space-y-2">
+              <p>Apakah Anda yakin ingin menghapus fitur produk ini?</p>
+              <div className="rounded-lg bg-neutral-50 p-2.5 text-xs text-neutral-600 border border-neutral-100 flex items-center gap-3">
+                <div className="h-12 w-12 shrink-0 overflow-hidden rounded border border-neutral-200">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={featureToDelete.imageUrl} alt="" className="h-full w-full object-cover" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="line-clamp-2 text-neutral-800 font-medium">{featureToDelete.deskripsi}</p>
+                </div>
+              </div>
+              <p className="text-xs text-red-600">
+                Fitur ini akan dihapus permanen dari produk. Tindakan ini tidak dapat dibatalkan.
+              </p>
+            </div>
+          ) : ""
+        }
+        confirmLabel="Ya, Hapus"
+        cancelLabel="Batal"
+        variant="danger"
+        isLoading={Boolean(isDeleting)}
+        onConfirm={handleConfirmDeleteFeature}
+      />
     </div>
   );
 }

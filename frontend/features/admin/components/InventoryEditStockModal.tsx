@@ -6,6 +6,7 @@ import { Modal } from "@/components/ui/Modal";
 import { InventoryItem, stockService } from "@/services/stockService";
 import { useToastStore } from "@/stores/toastStore";
 import { getApiErrorMessage } from "@/lib/apiTypes";
+import { useFormDraft, DraftAlertBanner, DraftSaveIndicator } from "@/hooks/useFormDraft";
 
 interface InventoryEditStockModalProps {
   item: InventoryItem | null;
@@ -33,9 +34,48 @@ export function InventoryEditStockModal({ item, onClose, onSaved, onViewHistory 
   const [isSaving, setIsSaving] = useState(false);
   const showToast = useToastStore((s) => s.showToast);
 
+  const itemId = item?.variantId ?? "";
+  const formType = "edit";
+
+  const {
+    hasDraft,
+    draftEnvelope,
+    isSaving: isDraftSaving,
+    lastSaved,
+    saveDraft,
+    clearDraft,
+    discardDraft,
+  } = useFormDraft<{ value: string }>({
+    entity: "inventory-stock",
+    formType,
+    itemId,
+    onRestore: (draftData) => {
+      if (typeof draftData?.value === "string") {
+        setValue(draftData.value);
+      }
+    },
+    onDiscard: () => {
+      setValue(item ? String(item.stok) : "");
+    },
+  });
+
   useEffect(() => {
-    if (item) setValue(String(item.stok));
-  }, [item]);
+    if (item && !hasDraft) {
+      setValue(String(item.stok));
+    }
+  }, [item, hasDraft]);
+
+  // Lindungi proses update stok ke server jika admin merefresh atau menutup browser
+  useEffect(() => {
+    if (!isSaving) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "Proses update stok sedang berlangsung ke server. Jika Anda merefresh atau menutup halaman, proses akan gagal.";
+      return e.returnValue;
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [isSaving]);
 
   if (!item) return null;
 
@@ -43,13 +83,16 @@ export function InventoryEditStockModal({ item, onClose, onSaved, onViewHistory 
     const current = Number(value);
     const base = Number.isFinite(current) ? current : item!.stok;
     const next = Math.max(base + delta, 0);
-    setValue(String(next));
+    const nextStr = String(next);
+    setValue(nextStr);
+    saveDraft({ value: nextStr });
   }
 
   function handleChange(raw: string) {
     // Hanya menerima digit (angka bulat) — mencegah huruf/simbol sejak awal pengetikan.
     if (raw === "" || /^\d+$/.test(raw)) {
       setValue(raw);
+      saveDraft({ value: raw });
     }
   }
 
@@ -68,6 +111,7 @@ export function InventoryEditStockModal({ item, onClose, onSaved, onViewHistory 
     try {
       await stockService.setStock(item!.variantId, stokBaru);
       showToast("Stok berhasil diperbarui");
+      clearDraft();
       onSaved(item!.variantId, stokBaru);
     } catch (err) {
       showToast(getApiErrorMessage(err, "Gagal memperbarui stok"), "error");
@@ -77,8 +121,30 @@ export function InventoryEditStockModal({ item, onClose, onSaved, onViewHistory 
   }
 
   return (
-    <Modal open={Boolean(item)} onClose={onClose} title="Edit Stok">
+    <Modal
+      open={Boolean(item)}
+      onClose={onClose}
+      title="Edit Stok"
+      isBusy={isSaving}
+      busyMessage="Proses update stok sedang berlangsung ke server. Menutup modal sekarang akan membatalkan proses. Yakin ingin menutup?"
+    >
       <div className="space-y-4">
+        {isSaving && (
+          <div className="flex items-center gap-2 rounded-lg bg-amber-50 border border-amber-200 p-2.5 text-xs text-amber-800 animate-pulse">
+            <span className="h-2 w-2 rounded-full bg-amber-500 animate-ping" />
+            <p className="font-semibold">
+              Sedang memperbarui stok di server... Mohon jangan menutup modal atau merefresh halaman agar proses tidak gagal.
+            </p>
+          </div>
+        )}
+
+        <DraftAlertBanner
+          hasDraft={hasDraft}
+          savedAt={draftEnvelope?.savedAt}
+          onDiscard={discardDraft}
+          fileNotice={false}
+        />
+
         <div className="rounded-lg bg-neutral-50 p-3 text-sm">
           <p className="font-semibold text-neutral-900">{item.namaProduk}</p>
           <p className="mt-0.5 text-neutral-500">
@@ -90,7 +156,10 @@ export function InventoryEditStockModal({ item, onClose, onSaved, onViewHistory 
         </div>
 
         <div>
-          <label className="mb-1.5 block text-sm font-medium text-neutral-700">Stok Baru</label>
+          <div className="mb-1.5 flex items-center justify-between">
+            <label className="block text-sm font-medium text-neutral-700">Stok Baru</label>
+            <DraftSaveIndicator isSaving={isDraftSaving} lastSaved={lastSaved} hasDraft={hasDraft} />
+          </div>
           <input
             type="text"
             inputMode="numeric"

@@ -1,17 +1,19 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Plus, ChevronUp, ChevronDown } from "lucide-react";
-import { DataTable } from "@/components/shared/DataTable";
+import { Plus } from "lucide-react";
+import { SortableDataTable } from "@/components/shared/SortableDataTable";
 import { RowActions } from "@/components/shared/RowActions";
 import { StatusToggle } from "@/components/shared/StatusToggle";
 import { Modal } from "@/components/ui/Modal";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { BannerForm } from "@/features/admin/components/BannerForm";
 import { useAdminBannerStore } from "@/stores/adminBannerStore";
 import { useToastStore } from "@/stores/toastStore";
 import { getApiErrorMessage } from "@/lib/apiTypes";
 import { Banner } from "@/services/bannerService";
 import { formatCurrency } from "@/utils/formatCurrency";
+import { cn } from "@/utils/cn";
 
 export function BannerManagementView() {
   const banners = useAdminBannerStore((s) => s.banners);
@@ -19,37 +21,62 @@ export function BannerManagementView() {
   const fetchBanners = useAdminBannerStore((s) => s.fetchBanners);
   const deleteBanner = useAdminBannerStore((s) => s.deleteBanner);
   const toggleActive = useAdminBannerStore((s) => s.toggleActive);
-  const moveBanner = useAdminBannerStore((s) => s.moveBanner);
+  const reorderBanners = useAdminBannerStore((s) => s.reorderBanners);
+  const isReordering = useAdminBannerStore((s) => s.isReordering);
   const showToast = useToastStore((s) => s.showToast);
 
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Banner | undefined>(undefined);
+
+  // State konfirmasi Hapus Banner & Update Status (Aktif/Nonaktif)
+  const [bannerToDelete, setBannerToDelete] = useState<Banner | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [bannerToToggle, setBannerToToggle] = useState<Banner | null>(null);
+  const [isToggling, setIsToggling] = useState(false);
 
   useEffect(() => {
     fetchBanners();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  async function handleDelete(id: string) {
+  async function handleConfirmDelete() {
+    if (!bannerToDelete || isDeleting) return;
+    setIsDeleting(true);
     try {
-      await deleteBanner(id);
-      showToast("Banner dihapus");
+      await deleteBanner(bannerToDelete.id);
+      showToast("Banner berhasil dihapus");
+      setBannerToDelete(null);
     } catch (err) {
-      showToast(getApiErrorMessage(err), "error");
+      showToast(getApiErrorMessage(err, "Gagal menghapus banner"), "error");
+    } finally {
+      setIsDeleting(false);
     }
   }
 
-  async function handleToggle(banner: Banner) {
+  async function handleConfirmToggle() {
+    if (!bannerToToggle || isToggling) return;
+    setIsToggling(true);
     try {
-      await toggleActive(banner.id, banner.isActive);
+      await toggleActive(bannerToToggle.id, bannerToToggle.isActive);
+      showToast(
+        bannerToToggle.isActive
+          ? `Banner "${bannerToToggle.title.text}" berhasil dinonaktifkan`
+          : `Banner "${bannerToToggle.title.text}" berhasil diaktifkan`
+      );
+      setBannerToToggle(null);
     } catch (err) {
-      showToast(getApiErrorMessage(err), "error");
+      showToast(getApiErrorMessage(err, "Gagal memperbarui status banner"), "error");
+    } finally {
+      setIsToggling(false);
     }
   }
 
-  async function handleMove(id: string, direction: "up" | "down") {
+  // Dipanggil sekali per drag & drop selesai (bukan tiap gerakan). Optimistic update
+  // + rollback saat gagal ditangani store; di sini cukup umpan balik ke admin.
+  async function handleReorder(orderedIds: string[]) {
     try {
-      await moveBanner(id, direction);
+      await reorderBanners(orderedIds);
+      showToast("Urutan banner disimpan");
     } catch (err) {
       showToast(getApiErrorMessage(err), "error");
     }
@@ -59,7 +86,10 @@ export function BannerManagementView() {
 
   return (
     <div className="p-6">
-      <div className="mb-4 flex items-center justify-end">
+      <div className="mb-4 flex items-center justify-between gap-4">
+        <p className="text-sm text-neutral-500">
+          Tahan ikon <span aria-hidden="true">⋮⋮</span> di kiri lalu geser untuk mengatur urutan. Urutan tersimpan otomatis.
+        </p>
         <button
           type="button"
           onClick={() => {
@@ -72,37 +102,14 @@ export function BannerManagementView() {
         </button>
       </div>
 
-      <DataTable
+      <SortableDataTable
         rowKey={(b) => b.id}
+        rowLabel={(b) => b.title.text}
+        onReorder={handleReorder}
+        isSaving={isReordering}
         data={sorted}
         emptyTitle={isLoading ? "Memuat..." : "Belum ada banner"}
         columns={[
-          {
-            key: "urutan",
-            header: "Urutan",
-            render: (b) => (
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => handleMove(b.id, "up")}
-                  disabled={sorted.findIndex((s) => s.id === b.id) === 0}
-                  className="rounded border border-neutral-200 p-1 disabled:opacity-30"
-                  aria-label="Naikkan urutan"
-                >
-                  <ChevronUp className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleMove(b.id, "down")}
-                  disabled={sorted.findIndex((s) => s.id === b.id) === sorted.length - 1}
-                  className="rounded border border-neutral-200 p-1 disabled:opacity-30"
-                  aria-label="Turunkan urutan"
-                >
-                  <ChevronDown className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            ),
-          },
           {
             key: "preview",
             header: "Preview",
@@ -112,11 +119,17 @@ export function BannerManagementView() {
             ),
           },
           { key: "judul", header: "Judul", render: (b) => b.title.text },
-          { key: "harga", header: "Harga Promo", render: (b) => formatCurrency(b.pricePromo.value) },
+          { key: "harga", header: "Harga Normal", render: (b) => formatCurrency(b.priceNormal.value) },
           {
             key: "status",
             header: "Status",
-            render: (b) => <StatusToggle active={b.isActive} onToggle={() => handleToggle(b)} />,
+            render: (b) => (
+              <StatusToggle
+                active={b.isActive}
+                onToggle={() => setBannerToToggle(b)}
+                disabled={(isToggling && bannerToToggle?.id === b.id) || (isDeleting && bannerToDelete?.id === b.id)}
+              />
+            ),
           },
           {
             key: "aksi",
@@ -127,15 +140,104 @@ export function BannerManagementView() {
                   setEditing(b);
                   setFormOpen(true);
                 }}
-                onDelete={() => handleDelete(b.id)}
+                onDelete={() => setBannerToDelete(b)}
+                disabled={(isDeleting && bannerToDelete?.id === b.id) || (isToggling && bannerToToggle?.id === b.id)}
               />
             ),
           },
         ]}
       />
 
+      {/* Dialog Konfirmasi Hapus Banner */}
+      <ConfirmDialog
+        open={Boolean(bannerToDelete)}
+        onClose={() => {
+          if (!isDeleting) setBannerToDelete(null);
+        }}
+        title="Hapus Banner"
+        description={
+          bannerToDelete ? (
+            <div className="space-y-2">
+              <p>Apakah Anda yakin ingin menghapus banner promo ini secara permanen?</p>
+              <div className="rounded-lg bg-neutral-50 p-3 text-xs border border-neutral-100 flex items-center gap-3">
+                <div className="flex h-12 w-20 shrink-0 items-center justify-center overflow-hidden rounded bg-neutral-200">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={bannerToDelete.backgroundImageUrl}
+                    alt={bannerToDelete.title.text}
+                    className="h-full w-full object-cover"
+                  />
+                </div>
+                <div className="space-y-0.5">
+                  <p className="font-semibold text-neutral-850 text-sm">{bannerToDelete.title.text}</p>
+                  <p className="text-neutral-500">Harga: {formatCurrency(bannerToDelete.priceNormal.value)}</p>
+                </div>
+              </div>
+              <p className="text-xs text-red-600">
+                Banner ini akan dihapus dari sistem dan tidak dapat dipulihkan.
+              </p>
+            </div>
+          ) : ""
+        }
+        confirmLabel="Ya, Hapus"
+        cancelLabel="Batal"
+        variant="danger"
+        isLoading={isDeleting}
+        onConfirm={handleConfirmDelete}
+      />
+
+      {/* Dialog Konfirmasi Update Status Banner */}
+      <ConfirmDialog
+        open={Boolean(bannerToToggle)}
+        onClose={() => {
+          if (!isToggling) setBannerToToggle(null);
+        }}
+        title={bannerToToggle?.isActive ? "Nonaktifkan Banner" : "Aktifkan Banner"}
+        description={
+          bannerToToggle ? (
+            <div className="space-y-2">
+              <p>
+                Konfirmasi perubahan status untuk banner <strong>&ldquo;{bannerToToggle.title.text}&rdquo;</strong>:
+              </p>
+              <div className="rounded-lg bg-neutral-50 p-3 text-xs border border-neutral-100 space-y-1.5">
+                <div className="flex items-center gap-2">
+                  <span className="text-neutral-500">Status saat ini:</span>
+                  <span
+                    className={cn(
+                      "font-semibold rounded px-1.5 py-0.5",
+                      bannerToToggle.isActive ? "bg-emerald-100 text-emerald-800" : "bg-neutral-200 text-neutral-700"
+                    )}
+                  >
+                    {bannerToToggle.isActive ? "Aktif" : "Nonaktif"}
+                  </span>
+                  <span className="text-neutral-400">&rarr;</span>
+                  <span
+                    className={cn(
+                      "font-semibold rounded px-1.5 py-0.5",
+                      !bannerToToggle.isActive ? "bg-emerald-100 text-emerald-800" : "bg-red-100 text-red-800"
+                    )}
+                  >
+                    {!bannerToToggle.isActive ? "Aktif" : "Nonaktif"}
+                  </span>
+                </div>
+                <p className="text-neutral-600 pt-0.5">
+                  {bannerToToggle.isActive
+                    ? "Banner akan disembunyikan dari halaman promo dan tidak dapat dilihat oleh pelanggan."
+                    : "Banner akan ditampilkan kepada pelanggan di halaman promo."}
+                </p>
+              </div>
+            </div>
+          ) : ""
+        }
+        confirmLabel={bannerToToggle?.isActive ? "Ya, Nonaktifkan" : "Ya, Aktifkan"}
+        cancelLabel="Batal"
+        variant={bannerToToggle?.isActive ? "danger" : "default"}
+        isLoading={isToggling}
+        onConfirm={handleConfirmToggle}
+      />
+
       <Modal open={formOpen} onClose={() => setFormOpen(false)} title={editing ? "Edit Banner" : "Tambah Banner"} size="2xl">
-        <BannerForm initialData={editing} onSuccess={() => setFormOpen(false)} />
+        <BannerForm key={editing ? `edit-${editing.id}` : "create"} initialData={editing} onSuccess={() => setFormOpen(false)} />
       </Modal>
     </div>
   );

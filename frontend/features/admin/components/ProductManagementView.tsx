@@ -7,6 +7,7 @@ import { RowActions } from "@/components/shared/RowActions";
 import { StatusToggle } from "@/components/shared/StatusToggle";
 import { StockStatusBadge, getStockStatus } from "@/components/shared/StockStatusBadge";
 import { Modal } from "@/components/ui/Modal";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { ProductForm } from "@/features/admin/components/ProductForm";
 import { useAdminProductStore } from "@/stores/adminProductStore";
 import { useAdminCategoryStore } from "@/stores/adminCategoryStore";
@@ -14,6 +15,7 @@ import { useToastStore } from "@/stores/toastStore";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { getApiErrorMessage } from "@/lib/apiTypes";
 import { formatCurrency } from "@/utils/formatCurrency";
+import { cn } from "@/utils/cn";
 import { stockService, StockStatus } from "@/services/stockService";
 import { Product } from "@/types/product";
 
@@ -56,6 +58,12 @@ export function ProductManagementView() {
 
   const [formOpen, setFormOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | undefined>(undefined);
+
+  // State konfirmasi Hapus Produk & Update Status (Aktif/Nonaktif)
+  const [productToDelete, setProductToDelete] = useState<Product | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [productToToggle, setProductToToggle] = useState<Product | null>(null);
+  const [isToggling, setIsToggling] = useState(false);
 
   // BAGIAN A & B — state Search Bar & Filter Kategori.
   const [searchInput, setSearchInput] = useState("");
@@ -110,20 +118,35 @@ export function ProductManagementView() {
     setFormOpen(true);
   }
 
-  async function handleDelete(id: string) {
+  async function handleConfirmDelete() {
+    if (!productToDelete || isDeleting) return;
+    setIsDeleting(true);
     try {
-      await deleteProduct(id);
-      showToast("Produk dihapus");
+      await deleteProduct(productToDelete.id);
+      showToast("Produk berhasil dihapus");
+      setProductToDelete(null);
     } catch (err) {
-      showToast(getApiErrorMessage(err), "error");
+      showToast(getApiErrorMessage(err, "Gagal menghapus produk"), "error");
+    } finally {
+      setIsDeleting(false);
     }
   }
 
-  async function handleToggle(product: Product) {
+  async function handleConfirmToggle() {
+    if (!productToToggle || isToggling) return;
+    setIsToggling(true);
     try {
-      await toggleActive(product.id, product.isActive);
+      await toggleActive(productToToggle.id, productToToggle.isActive);
+      showToast(
+        productToToggle.isActive
+          ? `Produk "${productToToggle.namaProduk}" berhasil dinonaktifkan`
+          : `Produk "${productToToggle.namaProduk}" berhasil diaktifkan`
+      );
+      setProductToToggle(null);
     } catch (err) {
-      showToast(getApiErrorMessage(err), "error");
+      showToast(getApiErrorMessage(err, "Gagal memperbarui status produk"), "error");
+    } finally {
+      setIsToggling(false);
     }
   }
 
@@ -248,19 +271,127 @@ export function ProductManagementView() {
           {
             key: "status",
             header: "Status",
-            render: (p) => <StatusToggle active={p.isActive} onToggle={() => handleToggle(p)} />,
+            render: (p) => (
+              <StatusToggle
+                active={p.isActive}
+                onToggle={() => setProductToToggle(p)}
+                disabled={(isToggling && productToToggle?.id === p.id) || (isDeleting && productToDelete?.id === p.id)}
+              />
+            ),
           },
           {
             key: "aksi",
             header: "Aksi",
-            render: (p) => <RowActions onEdit={() => openEdit(p)} onDelete={() => handleDelete(p.id)} />,
+            render: (p) => (
+              <RowActions
+                onEdit={() => openEdit(p)}
+                onDelete={() => setProductToDelete(p)}
+                disabled={(isDeleting && productToDelete?.id === p.id) || (isToggling && productToToggle?.id === p.id)}
+              />
+            ),
           },
         ]}
       />
 
+      {/* Dialog Konfirmasi Hapus Produk */}
+      <ConfirmDialog
+        open={Boolean(productToDelete)}
+        onClose={() => {
+          if (!isDeleting) setProductToDelete(null);
+        }}
+        title="Hapus Produk"
+        description={
+          productToDelete ? (
+            <div className="space-y-2">
+              <p>Apakah Anda yakin ingin menghapus produk ini secara permanen?</p>
+              <div className="rounded-lg bg-neutral-50 p-3 text-xs border border-neutral-100 space-y-1">
+                <p className="font-semibold text-neutral-850 text-sm">{productToDelete.namaProduk}</p>
+                <div className="text-neutral-500 flex flex-wrap gap-x-3 gap-y-1">
+                  <span>
+                    Kategori:{" "}
+                    <strong className="text-neutral-700">
+                      {categories.find((c) => c.id === productToDelete.kategoriId)?.namaKategori ?? "-"}
+                    </strong>
+                  </span>
+                  <span>
+                    Harga: <strong className="text-neutral-700">{formatCurrency(productToDelete.harga)}</strong>
+                  </span>
+                  {productToDelete.variants && productToDelete.variants.length > 0 && (
+                    <span>
+                      Varian: <strong className="text-neutral-700">{productToDelete.variants.length} varian</strong>
+                    </span>
+                  )}
+                </div>
+              </div>
+              <p className="text-xs text-red-600">
+                Semua varian, foto galeri, dan pasangan produk terkait juga akan terhapus. Tindakan ini tidak dapat dibatalkan.
+              </p>
+            </div>
+          ) : ""
+        }
+        confirmLabel="Ya, Hapus"
+        cancelLabel="Batal"
+        variant="danger"
+        isLoading={isDeleting}
+        onConfirm={handleConfirmDelete}
+      />
+
+      {/* Dialog Konfirmasi Update Status Produk */}
+      <ConfirmDialog
+        open={Boolean(productToToggle)}
+        onClose={() => {
+          if (!isToggling) setProductToToggle(null);
+        }}
+        title={productToToggle?.isActive ? "Nonaktifkan Produk" : "Aktifkan Produk"}
+        description={
+          productToToggle ? (
+            <div className="space-y-2">
+              <p>
+                Konfirmasi perubahan status untuk produk <strong>&ldquo;{productToToggle.namaProduk}&rdquo;</strong>:
+              </p>
+              <div className="rounded-lg bg-neutral-50 p-3 text-xs border border-neutral-100 space-y-1.5">
+                <div className="flex items-center gap-2">
+                  <span className="text-neutral-500">Status saat ini:</span>
+                  <span
+                    className={cn(
+                      "font-semibold rounded px-1.5 py-0.5",
+                      productToToggle.isActive ? "bg-emerald-100 text-emerald-800" : "bg-neutral-200 text-neutral-700"
+                    )}
+                  >
+                    {productToToggle.isActive ? "Aktif" : "Nonaktif"}
+                  </span>
+                  <span className="text-neutral-400">&rarr;</span>
+                  <span
+                    className={cn(
+                      "font-semibold rounded px-1.5 py-0.5",
+                      !productToToggle.isActive ? "bg-emerald-100 text-emerald-800" : "bg-red-100 text-red-800"
+                    )}
+                  >
+                    {!productToToggle.isActive ? "Aktif" : "Nonaktif"}
+                  </span>
+                </div>
+                <p className="text-neutral-600 pt-0.5">
+                  {productToToggle.isActive
+                    ? "Produk akan disembunyikan dari katalog toko dan tidak dapat dibeli oleh pelanggan."
+                    : "Produk akan ditampilkan kembali di katalog toko dan dapat dibeli oleh pelanggan."}
+                </p>
+              </div>
+            </div>
+          ) : ""
+        }
+        confirmLabel={productToToggle?.isActive ? "Ya, Nonaktifkan" : "Ya, Aktifkan"}
+        cancelLabel="Batal"
+        variant={productToToggle?.isActive ? "danger" : "default"}
+        isLoading={isToggling}
+        onConfirm={handleConfirmToggle}
+      />
+
       <Modal
         open={formOpen}
-        onClose={() => setFormOpen(false)}
+        onClose={() => {
+          setFormOpen(false);
+          fetchProducts();
+        }}
         title={editingProduct ? "Edit Produk" : "Tambah Produk"}
         size="2xl"
       >

@@ -1,8 +1,5 @@
-import type { Metadata } from "next";
 import { AdminTopbar } from "@/features/admin/components/AdminTopbar";
 import { StockSettingsForm } from "@/features/admin/components/StockSettingsForm";
-
-export const metadata: Metadata = { title: "Pengaturan" };
 
 /**
  * Halaman Pengaturan toko — dummy di Fase 1.

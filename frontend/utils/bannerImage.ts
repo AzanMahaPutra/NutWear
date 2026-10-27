@@ -43,8 +43,8 @@ export function normalizeImageAdjustment(raw?: Partial<Record<keyof BannerImageA
 /**
  * Style untuk <img>/<Image fill className="object-cover">. Posisi lewat
  * object-position (persentase, jadi konsisten di semua lebar layar); zoom lewat
- * transform dengan titik tumpu = titik fokus yang sama, sehingga bagian yang
- * dipilih admin tetap terlihat saat di-zoom. Container wajib overflow-hidden.
+ * transform dengan titik tumpu = titik fokus yang sama (transform-origin).
+ * Container wajib overflow-hidden.
  */
 export function getBannerImageStyle(raw?: Partial<Record<keyof BannerImageAdjustment, unknown>> | null): CSSProperties {
   const { positionX, positionY, scale } = normalizeImageAdjustment(raw);

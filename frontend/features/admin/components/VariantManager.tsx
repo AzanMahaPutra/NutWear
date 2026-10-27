@@ -6,13 +6,16 @@ import { ProductVariant } from "@/types/product";
 import { productService } from "@/services/productService";
 import { stockService } from "@/services/stockService";
 import { getStockStatus, StockStatusBadge } from "@/components/shared/StockStatusBadge";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { useToastStore } from "@/stores/toastStore";
 import { getApiErrorMessage } from "@/lib/apiTypes";
 import { AVAILABLE_SIZES } from "@/features/product/types/filter";
+import { useFormDraft, DraftAlertBanner, DraftSaveIndicator } from "@/hooks/useFormDraft";
 
 interface VariantManagerProps {
   productId: string;
   initialVariants: ProductVariant[];
+  onVariantsChange?: (variants: ProductVariant[]) => void;
 }
 
 interface EditableFields {
@@ -20,6 +23,13 @@ interface EditableFields {
   warna: string;
   sku: string;
   stok: number;
+}
+
+interface VariantGeneratorDraft {
+  warna: string;
+  skuPrefix: string;
+  stok: number;
+  selectedSizes: string[];
 }
 
 /**
@@ -38,8 +48,13 @@ interface EditableFields {
  * /products/variants/:variantId — perubahan (mis. stok) tersimpan di baris
  * varian yang sama, tidak membuat varian baru.
  */
-export function VariantManager({ productId, initialVariants }: VariantManagerProps) {
+export function VariantManager({ productId, initialVariants, onVariantsChange }: VariantManagerProps) {
   const [variants, setVariants] = useState(initialVariants);
+
+  // Sync state variants saat initialVariants dari server/parent diperbarui
+  useEffect(() => {
+    setVariants(initialVariants);
+  }, [initialVariants]);
 
   // UPDATE — Notifikasi Stok Menipis untuk Admin: badge status stok per varian
   // mengikuti Batas Minimum Stok yang berlaku (lihat Pengaturan Admin).
@@ -60,14 +75,73 @@ export function VariantManager({ productId, initialVariants }: VariantManagerPro
   const [selectedSizes, setSelectedSizes] = useState<string[]>([]);
   const [isGenerating, setIsGenerating] = useState(false);
 
+  // Lindungi proses pembuatan varian jika admin merefresh atau menutup browser
+  useEffect(() => {
+    if (!isGenerating) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "Proses pembuatan varian sedang berlangsung ke server. Jika Anda merefresh atau menutup halaman, proses akan gagal.";
+      return e.returnValue;
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [isGenerating]);
+
+  const {
+    hasDraft,
+    draftEnvelope,
+    isSaving: isDraftSaving,
+    lastSaved,
+    saveDraft,
+    clearDraft,
+    discardDraft,
+  } = useFormDraft<VariantGeneratorDraft>({
+    entity: "variant-generator",
+    formType: "create",
+    itemId: productId,
+    onRestore: (draftData) => {
+      if (typeof draftData?.warna === "string") setWarna(draftData.warna);
+      if (typeof draftData?.skuPrefix === "string") setSkuPrefix(draftData.skuPrefix);
+      if (typeof draftData?.stok === "number") setStok(draftData.stok);
+      if (Array.isArray(draftData?.selectedSizes)) setSelectedSizes(draftData.selectedSizes);
+    },
+    onDiscard: () => {
+      setWarna("");
+      setSkuPrefix("");
+      setStok(0);
+      setSelectedSizes([]);
+    },
+  });
+
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editValues, setEditValues] = useState<EditableFields | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
+  // State konfirmasi Hapus Varian
+  const [variantToDelete, setVariantToDelete] = useState<ProductVariant | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+
   const showToast = useToastStore((s) => s.showToast);
 
   function toggleSize(size: string) {
-    setSelectedSizes((prev) => (prev.includes(size) ? prev.filter((s) => s !== size) : [...prev, size]));
+    const next = selectedSizes.includes(size) ? selectedSizes.filter((s) => s !== size) : [...selectedSizes, size];
+    setSelectedSizes(next);
+    saveDraft({ warna, skuPrefix, stok, selectedSizes: next });
+  }
+
+  function handleWarnaChange(val: string) {
+    setWarna(val);
+    saveDraft({ warna: val, skuPrefix, stok, selectedSizes });
+  }
+
+  function handleSkuPrefixChange(val: string) {
+    setSkuPrefix(val);
+    saveDraft({ warna, skuPrefix: val, stok, selectedSizes });
+  }
+
+  function handleStokChange(val: number) {
+    setStok(val);
+    saveDraft({ warna, skuPrefix, stok: val, selectedSizes });
   }
 
   async function handleGenerateVariants() {
@@ -96,7 +170,10 @@ export function VariantManager({ productId, initialVariants }: VariantManagerPro
       }
 
       if (created.length > 0) {
-        setVariants((prev) => [...prev, ...created]);
+        const next = [...variants, ...created];
+        setVariants(next);
+        onVariantsChange?.(next);
+        clearDraft();
       }
       if (failed.length > 0) {
         showToast(`Sebagian varian gagal dibuat: ${failed.join(", ")}`, "error");
@@ -132,7 +209,9 @@ export function VariantManager({ productId, initialVariants }: VariantManagerPro
     setIsSaving(true);
     try {
       const updated = await productService.updateVariant(variantId, editValues);
-      setVariants((prev) => prev.map((v) => (v.id === variantId ? updated : v)));
+      const next = variants.map((v) => (v.id === variantId ? updated : v));
+      setVariants(next);
+      onVariantsChange?.(next);
       showToast("Varian berhasil diperbarui");
       cancelEdit();
     } catch (err) {
@@ -142,13 +221,29 @@ export function VariantManager({ productId, initialVariants }: VariantManagerPro
     }
   }
 
-  async function handleDeleteVariant(variantId: string) {
+  async function handleConfirmDeleteVariant() {
+    if (!variantToDelete || isDeleting) return;
+    setIsDeleting(true);
     try {
-      await productService.removeVariant(variantId);
-      setVariants((prev) => prev.filter((v) => v.id !== variantId));
+      await productService.removeVariant(variantToDelete.id);
+      const next = variants.filter((v) => v.id !== variantToDelete.id);
+      setVariants(next);
+      onVariantsChange?.(next);
       showToast("Varian berhasil dihapus");
-    } catch (err) {
-      showToast(getApiErrorMessage(err), "error");
+      setVariantToDelete(null);
+    } catch (err: any) {
+      const message = getApiErrorMessage(err, "Gagal menghapus varian");
+      if (err?.response?.status === 404 || message.toLowerCase().includes("tidak ditemukan")) {
+        const next = variants.filter((v) => v.id !== variantToDelete.id);
+        setVariants(next);
+        onVariantsChange?.(next);
+        showToast("Varian sudah tidak ada di server dan telah dibersihkan dari tampilan");
+        setVariantToDelete(null);
+      } else {
+        showToast(message, "error");
+      }
+    } finally {
+      setIsDeleting(false);
     }
   }
 
@@ -232,9 +327,10 @@ export function VariantManager({ productId, initialVariants }: VariantManagerPro
                       </button>
                       <button
                         type="button"
-                        onClick={() => handleDeleteVariant(v.id)}
+                        onClick={() => setVariantToDelete(v)}
+                        disabled={isDeleting && variantToDelete?.id === v.id}
                         aria-label="Hapus varian"
-                        className="rounded-md border border-red-200 p-1 text-red-500 hover:bg-white"
+                        className="rounded-md border border-red-200 p-1 text-red-500 hover:bg-white disabled:opacity-50 disabled:cursor-not-allowed"
                       >
                         <Trash2 className="h-3 w-3" />
                       </button>
@@ -248,24 +344,42 @@ export function VariantManager({ productId, initialVariants }: VariantManagerPro
       )}
 
       <div className="rounded-lg border border-neutral-200 p-3">
-        <h5 className="mb-2 text-xs font-bold text-neutral-900">Generator Varian (Multiple Ukuran Sekaligus)</h5>
+        {isGenerating && (
+          <div className="mb-3 flex items-center gap-2 rounded-lg bg-amber-50 border border-amber-200 p-2.5 text-xs text-amber-800 animate-pulse">
+            <span className="h-2 w-2 rounded-full bg-amber-500 animate-ping" />
+            <p className="font-semibold">
+              Sedang membuat varian di server... Mohon jangan menutup modal atau merefresh halaman agar proses tidak gagal.
+            </p>
+          </div>
+        )}
+
+        <DraftAlertBanner
+          hasDraft={hasDraft}
+          savedAt={draftEnvelope?.savedAt}
+          onDiscard={discardDraft}
+          fileNotice={false}
+        />
+        <div className="mb-2 flex items-center justify-between">
+          <h5 className="text-xs font-bold text-neutral-900">Generator Varian (Multiple Ukuran Sekaligus)</h5>
+          <DraftSaveIndicator isSaving={isDraftSaving} lastSaved={lastSaved} hasDraft={hasDraft} />
+        </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <input
             value={warna}
-            onChange={(e) => setWarna(e.target.value)}
+            onChange={(e) => handleWarnaChange(e.target.value)}
             placeholder="Color (mis. 00 WHITE)"
             className="w-full rounded-md border border-neutral-200 px-3 py-2.5 text-sm outline-none"
           />
           <input
             value={skuPrefix}
-            onChange={(e) => setSkuPrefix(e.target.value)}
+            onChange={(e) => handleSkuPrefixChange(e.target.value)}
             placeholder="SKU Prefix (mis. KAOS-WHITE-A)"
             className="w-full rounded-md border border-neutral-200 px-3 py-2.5 text-sm outline-none"
           />
           <input
             type="number"
             value={stok}
-            onChange={(e) => setStok(Number(e.target.value))}
+            onChange={(e) => handleStokChange(Number(e.target.value))}
             placeholder="Stock"
             className="w-full rounded-md border border-neutral-200 px-3 py-2.5 text-sm outline-none sm:col-span-2"
           />
@@ -308,6 +422,43 @@ export function VariantManager({ productId, initialVariants }: VariantManagerPro
           {skuPrefix || "SKU-Prefix"}-UKURAN{"`"} dan stok yang sama.
         </p>
       </div>
+
+      {/* Dialog Konfirmasi Hapus Varian */}
+      <ConfirmDialog
+        open={Boolean(variantToDelete)}
+        onClose={() => {
+          if (!isDeleting) setVariantToDelete(null);
+        }}
+        title="Hapus Varian"
+        description={
+          variantToDelete ? (
+            <div className="space-y-2">
+              <p>Apakah Anda yakin ingin menghapus varian produk ini?</p>
+              <div className="rounded-lg bg-neutral-50 p-2.5 text-xs text-neutral-600 border border-neutral-100 space-y-1">
+                <p className="font-semibold text-neutral-800 text-sm">
+                  {variantToDelete.ukuran} &middot; {variantToDelete.warna}
+                </p>
+                <div className="flex gap-3 text-neutral-500">
+                  <span>
+                    SKU: <strong className="text-neutral-700">{variantToDelete.sku}</strong>
+                  </span>
+                  <span>
+                    Stok: <strong className="text-neutral-700">{variantToDelete.stok} unit</strong>
+                  </span>
+                </div>
+              </div>
+              <p className="text-xs text-red-600">
+                Varian ini akan dihapus permanen dari produk. Tindakan ini tidak dapat dibatalkan.
+              </p>
+            </div>
+          ) : ""
+        }
+        confirmLabel="Ya, Hapus"
+        cancelLabel="Batal"
+        variant="danger"
+        isLoading={isDeleting}
+        onConfirm={handleConfirmDeleteVariant}
+      />
     </div>
   );
 }

@@ -76,8 +76,9 @@ export const heroBannerService = {
     await apiClient.delete(`/hero-banners/${id}`);
   },
 
-  async reorder(order: { id: string; sortOrder: number }[]) {
-    const { data } = await apiClient.patch<ApiResponse<HeroBanner[]>>("/hero-banners/reorder", { order });
+  /** Simpan urutan akhir: SEMUA id dalam urutan baru, satu request atomik (sort_order = posisi array). */
+  async reorder(orderedIds: string[]) {
+    const { data } = await apiClient.patch<ApiResponse<HeroBanner[]>>("/hero-banners/reorder", { orderedIds });
     return data.data;
   },
 };

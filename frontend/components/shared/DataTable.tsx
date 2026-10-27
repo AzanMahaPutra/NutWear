@@ -3,7 +3,8 @@ import { EmptyState } from "@/components/shared/EmptyState";
 
 export interface DataTableColumn<T> {
   key: string;
-  header: string;
+  /** String biasa, atau elemen (mis. checkbox/tombol sort) untuk header kolom interaktif. */
+  header: ReactNode;
   render: (row: T) => ReactNode;
   className?: string;
 }

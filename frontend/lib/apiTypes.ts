@@ -59,3 +59,11 @@ export function getRateLimitInfo(error: unknown): { retryAfterSeconds: number | 
 export function formatRetryAfter(seconds: number): string {
   return seconds >= 60 ? `${Math.ceil(seconds / 60)} menit` : `${seconds} detik`;
 }
+
+/** "04:32" — hitung mundur sisa waktu blokir login (mm:ss). */
+export function formatCountdown(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const mm = String(Math.floor(safe / 60)).padStart(2, "0");
+  const ss = String(safe % 60).padStart(2, "0");
+  return `${mm}:${ss}`;
+}
