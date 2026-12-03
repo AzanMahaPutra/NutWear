@@ -13,6 +13,8 @@ export interface Banner {
   backgroundImageUrl: string;
   /** Pengaturan tampilan gambar latar (posisi X/Y, zoom). Opsional demi kompatibilitas API/banner lama — dinormalisasi lewat utils/bannerImage. */
   imageAdjustment?: BannerImageAdjustment;
+  /** Kegelapan overlay hitam di atas gambar latar, 0–100 (%). Opsional demi kompatibilitas API/banner lama (default 0). */
+  overlayOpacity?: number;
   brand: {
     name: string | null;
     logoUrl: string | null;
@@ -119,6 +121,9 @@ export interface BannerFormPayload {
   imagePositionX?: number;
   imagePositionY?: number;
   imageScale?: number;
+
+  /** Kegelapan overlay (peredup background): 0–100 (%), default 0. */
+  overlayOpacity?: number;
 
   /** Id produk tujuan saat banner diklik (opsional). Kirim "" / null untuk mengosongkan. */
   productId?: string | null;

@@ -3,7 +3,7 @@ import Image from "next/image";
 import { Banner, HeadingLevel, SizeOption } from "@/services/bannerService";
 import { formatCurrency } from "@/utils/formatCurrency";
 import { formatDate } from "@/utils/formatDate";
-import { getBannerImageStyle } from "@/utils/bannerImage";
+import { getBannerImageStyle, normalizeOverlayOpacity } from "@/utils/bannerImage";
 
 const HEADING_TEXT_SIZE: Record<HeadingLevel, string> = {
   h1: "text-3xl sm:text-4xl md:text-5xl lg:text-6xl",
@@ -33,6 +33,7 @@ export type PromoBannerData = Pick<
   Banner,
   | "backgroundImageUrl"
   | "imageAdjustment"
+  | "overlayOpacity"
   | "brand"
   | "title"
   | "subtitle"
@@ -50,6 +51,7 @@ export type PromoBannerData = Pick<
  */
 export function PromoBannerView({ banner }: { banner: PromoBannerData }) {
   const { title, subtitle, brand, priceNormal, priceBeforeDiscount, pricePromo, limitedOffer, cta } = banner;
+  const overlayOpacity = normalizeOverlayOpacity(banner.overlayOpacity);
 
   return (
     <div className="relative isolate min-h-[440px] w-full overflow-hidden bg-neutral-800 sm:min-h-[520px] md:min-h-[600px] lg:min-h-[700px] xl:min-h-[780px]">
@@ -63,8 +65,17 @@ export function PromoBannerView({ banner }: { banner: PromoBannerData }) {
         // blob: = file yang baru dipilih admin di form (preview sebelum disimpan).
         unoptimized={banner.backgroundImageUrl.startsWith("blob:")}
       />
+      {/* Overlay peredup: di atas gambar, di bawah teks (teks tetap tajam). */}
+      {overlayOpacity > 0 && (
+        <div
+          aria-hidden="true"
+          data-testid="banner-overlay"
+          className="pointer-events-none absolute inset-0 z-[1] h-full w-full bg-black"
+          style={{ opacity: overlayOpacity / 100 }}
+        />
+      )}
       <div
-        className="relative flex min-h-[440px] w-full flex-col justify-center gap-3 px-5 py-10 text-white sm:min-h-[520px] sm:px-8 sm:py-16 md:min-h-[600px] md:px-16 lg:min-h-[700px] xl:min-h-[780px]"
+        className="relative z-[2] flex min-h-[440px] w-full flex-col justify-center gap-3 px-5 py-10 text-white sm:min-h-[520px] sm:px-8 sm:py-16 md:min-h-[600px] md:px-16 lg:min-h-[700px] xl:min-h-[780px]"
         style={{
           maxWidth: title.maxWidth ? `min(100%, ${title.maxWidth}px)` : "min(100%, 480px)",
         }}

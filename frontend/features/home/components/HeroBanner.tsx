@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import Image from "next/image";
 import Link from "next/link";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { HeroBanner as HeroBannerData } from "@/services/heroBannerService";
@@ -77,10 +76,10 @@ function HeroCarousel({ banners }: { banners: HeroBannerData[] }) {
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
     >
-      {/* Tinggi tetap per breakpoint supaya gambar proporsional dan tidak ada layout shift. */}
-      <div className="relative h-[240px] w-full sm:h-[340px] md:h-[440px] lg:h-[520px]">
+      {/* Tinggi container menyesuaikan rasio asli gambar agar tidak terpotong (crop) maupun zoom. */}
+      <div className="relative w-full">
         <div
-          className="flex h-full w-full transition-transform duration-700 ease-out"
+          className="flex w-full items-center transition-transform duration-700 ease-out"
           style={{ transform: `translateX(-${activeIndex * 100}%)` }}
         >
           {banners.map((banner, index) => (
@@ -132,14 +131,13 @@ function HeroSlide({ banner, priority }: { banner: HeroBannerData; priority: boo
   const href = heroBannerHref(banner);
 
   const image = (
-    <div className="relative h-full w-full">
-      <Image
+    <div className="relative w-full">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
         src={banner.imageUrl}
         alt={banner.title || "Banner"}
-        fill
-        sizes="100vw"
-        priority={priority}
-        className="object-cover"
+        loading={priority ? "eager" : "lazy"}
+        className="block h-auto w-full"
       />
       {banner.title && (
         <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/50 to-transparent px-5 py-4 md:px-10 md:py-6">
@@ -150,9 +148,9 @@ function HeroSlide({ banner, priority }: { banner: HeroBannerData; priority: boo
   );
 
   return (
-    <div className="relative h-full w-full flex-shrink-0">
+    <div className="relative w-full flex-shrink-0">
       {href ? (
-        <Link href={href} className="block h-full w-full" aria-label={banner.title || "Lihat selengkapnya"}>
+        <Link href={href} className="block w-full" aria-label={banner.title || "Lihat selengkapnya"}>
           {image}
         </Link>
       ) : (

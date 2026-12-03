@@ -141,3 +141,9 @@ lingkungan development untuk konfirmasi akhir sebelum production. Tidak ada
 migration baru pada update ini — seluruh kolom yang dipakai (`products.nama_produk`,
 `products.category_id`, `product_variants.sku`, `users.nama_lengkap`) sudah
 ada di database sejak awal.
+
+## Dark Overlay / Peredup Background Banner Produk
+- Slider "Kegelapan Overlay (Peredup Background)" 0–100% + preset 0/20/40/60% di kartu Pengaturan Tampilan Gambar (ikut di-reset oleh "Reset ke default").
+- Deteksi kecerahan foto otomatis saat upload (canvas, `utils/imageBrightness.ts`): luminance > 150 → overlay 35–40% + badge keterangan.
+- Kolom baru `banners.overlay_opacity` (migrasi `20261203_add_banner_overlay_opacity.sql`); backend punya fallback bila migrasi belum dijalankan.
+- `PromoBannerView` (Beranda + preview admin) merender layer `bg-black` di atas gambar dan di bawah teks.

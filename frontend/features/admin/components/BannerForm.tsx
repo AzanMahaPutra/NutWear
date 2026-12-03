@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useForm, UseFormRegisterReturn } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { RotateCcw, Trash2 } from "lucide-react";
+import { RotateCcw, Sparkles, Trash2 } from "lucide-react";
 import { FormInput } from "@/components/ui/FormInput";
 import { Banner, BannerFormPayload } from "@/services/bannerService";
 import { useAdminBannerStore } from "@/stores/adminBannerStore";
@@ -14,7 +14,15 @@ import { getApiErrorMessage } from "@/lib/apiTypes";
 import { cn } from "@/utils/cn";
 import { BannerPreview } from "@/features/admin/components/BannerPreview";
 import type { PromoBannerData } from "@/features/home/components/PromoBanner";
-import { DEFAULT_IMAGE_ADJUSTMENT, IMAGE_ADJUSTMENT_LIMITS, normalizeImageAdjustment } from "@/utils/bannerImage";
+import {
+  DEFAULT_IMAGE_ADJUSTMENT,
+  DEFAULT_OVERLAY_OPACITY,
+  IMAGE_ADJUSTMENT_LIMITS,
+  OVERLAY_OPACITY_LIMITS,
+  normalizeImageAdjustment,
+  normalizeOverlayOpacity,
+} from "@/utils/bannerImage";
+import { detectImageBrightness } from "@/utils/imageBrightness";
 import { useFormDraft, DraftAlertBanner, DraftSaveIndicator } from "@/hooks/useFormDraft";
 
 const HEADINGS = ["h1", "h2", "h3", "h4", "h5", "h6"] as const;
@@ -92,6 +100,8 @@ const bannerSchema = z.object({
   imagePositionX: z.coerce.number().min(0).max(100).optional(),
   imagePositionY: z.coerce.number().min(0).max(100).optional(),
   imageScale: z.coerce.number().min(1).max(3).optional(),
+  /** Kegelapan overlay (peredup background), 0–100 (%). */
+  overlayOpacity: z.coerce.number().min(0).max(100).optional(),
 
   /** Produk tujuan saat banner diklik user di Hero Banner Beranda. Kosong = tidak ada aksi klik. */
   productId: z.string().optional(),
@@ -140,6 +150,7 @@ function defaultsFrom(initialData?: Banner): Partial<BannerFormValues> {
       imagePositionX: DEFAULT_IMAGE_ADJUSTMENT.positionX,
       imagePositionY: DEFAULT_IMAGE_ADJUSTMENT.positionY,
       imageScale: DEFAULT_IMAGE_ADJUSTMENT.scale,
+      overlayOpacity: DEFAULT_OVERLAY_OPACITY,
     };
   }
 
@@ -159,6 +170,7 @@ function defaultsFrom(initialData?: Banner): Partial<BannerFormValues> {
     imagePositionX: adjustment.positionX,
     imagePositionY: adjustment.positionY,
     imageScale: adjustment.scale,
+    overlayOpacity: normalizeOverlayOpacity(initialData.overlayOpacity),
     brandName: initialData.brand.name ?? "",
     brandLogoSize: initialData.brand.logoSize,
     titleText: initialData.title.text,
@@ -215,6 +227,7 @@ function buildPreviewBanner(
       positionY: v.imagePositionY,
       scale: v.imageScale,
     }),
+    overlayOpacity: normalizeOverlayOpacity(v.overlayOpacity),
     brand: { name: v.brandName || null, logoUrl, logoSize: v.brandLogoSize ?? "medium" },
     title: {
       text: v.titleText || "Judul banner",
@@ -463,10 +476,27 @@ export function BannerForm({ initialData, onSuccess }: { initialData?: Banner; o
     return () => subscription.unsubscribe();
   }, [watch, saveDraft]);
 
+  // Deteksi kecerahan foto saat upload -> atur overlay otomatis (admin tetap bebas mengubahnya).
+  const [autoOverlayNote, setAutoOverlayNote] = useState<string | null>(null);
+  const detectTokenRef = useRef(0);
+
+  async function autoAdjustOverlay(file: File) {
+    const token = ++detectTokenRef.current;
+    try {
+      const result = await detectImageBrightness(file);
+      if (token !== detectTokenRef.current) return; // admin sudah memilih file lain / mengubah manual
+      setValue("overlayOpacity", result.suggestedOverlay, { shouldDirty: true, shouldTouch: true });
+      setAutoOverlayNote(result.isBright ? "Otomatis disesuaikan karena foto terang" : null);
+    } catch {
+      // Gagal membaca gambar (format tak didukung dsb): biarkan nilai overlay apa adanya.
+    }
+  }
+
   function handlePickBackgroundImage(file: File | null) {
     setBackgroundImage(file);
     if (file) {
       saveDraft(watch(), { backgroundImage: file });
+      void autoAdjustOverlay(file);
     }
   }
 
@@ -513,6 +543,7 @@ export function BannerForm({ initialData, onSuccess }: { initialData?: Banner; o
     positionY: watched.imagePositionY,
     scale: watched.imageScale,
   });
+  const overlayOpacity = normalizeOverlayOpacity(watched.overlayOpacity);
   const previewBanner = backgroundPreview ? buildPreviewBanner(watched, backgroundPreview, logoPreview) : null;
 
   /**
@@ -543,7 +574,15 @@ export function BannerForm({ initialData, onSuccess }: { initialData?: Banner; o
     setValue("imageScale", scale, { shouldDirty: true, shouldTouch: true });
   }
 
+  /** Perubahan manual (slider/preset/reset) membatalkan keterangan "otomatis" & hasil deteksi yang masih berjalan. */
+  function setOverlay(value: number) {
+    detectTokenRef.current++;
+    setAutoOverlayNote(null);
+    setValue("overlayOpacity", value, { shouldDirty: true, shouldTouch: true });
+  }
+
   function resetImageAdjustment() {
+    setOverlay(DEFAULT_OVERLAY_OPACITY);
     setValue("imagePositionX", DEFAULT_IMAGE_ADJUSTMENT.positionX, { shouldDirty: true, shouldTouch: true });
     setValue("imagePositionY", DEFAULT_IMAGE_ADJUSTMENT.positionY, { shouldDirty: true, shouldTouch: true });
     setValue("imageScale", DEFAULT_IMAGE_ADJUSTMENT.scale, { shouldDirty: true, shouldTouch: true });
@@ -945,6 +984,49 @@ export function BannerForm({ initialData, onSuccess }: { initialData?: Banner; o
             register={register("imageScale")}
             {...IMAGE_ADJUSTMENT_LIMITS.scale}
           />
+        </div>
+
+        {/* Overlay gelap (peredup background) */}
+        <div>
+          <div className="mb-1.5 flex items-center justify-between">
+            <label className="text-xs font-semibold text-neutral-600">Preset Overlay</label>
+            <div className="flex gap-1">
+              {[0, 20, 40, 60].map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  onClick={() => setOverlay(v)}
+                  className={cn(
+                    "rounded border px-2 py-0.5 text-xs font-medium transition-colors",
+                    overlayOpacity === v
+                      ? "border-neutral-900 bg-neutral-900 text-white"
+                      : "border-neutral-200 text-neutral-700 hover:bg-neutral-50"
+                  )}
+                >
+                  {v}%
+                </button>
+              ))}
+            </div>
+          </div>
+          <SliderField
+            label="Kegelapan Overlay (Peredup Background)"
+            valueLabel={`${overlayOpacity}%`}
+            register={register("overlayOpacity", {
+              onChange: () => {
+                detectTokenRef.current++;
+                setAutoOverlayNote(null);
+              },
+            })}
+            {...OVERLAY_OPACITY_LIMITS}
+          />
+          {autoOverlayNote && (
+            <p className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-neutral-100 px-2 py-0.5 text-[11px] font-medium text-neutral-700">
+              <Sparkles className="h-3 w-3" /> {autoOverlayNote}
+            </p>
+          )}
+          <p className="mt-1 text-xs text-neutral-500">
+            Lapisan hitam di atas gambar (di bawah teks) agar teks tetap terbaca di foto yang terang.
+          </p>
         </div>
 
         <button

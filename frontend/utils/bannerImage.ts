@@ -41,6 +41,20 @@ export function normalizeImageAdjustment(raw?: Partial<Record<keyof BannerImageA
 }
 
 /**
+ * Overlay gelap (peredup background): kotak hitam di atas gambar, di bawah teks.
+ * Nilai persentase 0–100 -> opacity 0–1 (35 => rgba(0,0,0,0.35)). Default 0 = tanpa overlay.
+ * Dipakai oleh PromoBanner di Beranda DAN preview admin.
+ */
+export const OVERLAY_OPACITY_LIMITS = { min: 0, max: 100, step: 1 } as const;
+export const DEFAULT_OVERLAY_OPACITY = 0;
+
+/** Aman untuk banner lama / API lama (undefined/null) / string dari input form. */
+export function normalizeOverlayOpacity(raw: unknown): number {
+  const n = Math.round(toNumber(raw, DEFAULT_OVERLAY_OPACITY));
+  return clamp(n, OVERLAY_OPACITY_LIMITS.min, OVERLAY_OPACITY_LIMITS.max);
+}
+
+/**
  * Style untuk <img>/<Image fill className="object-cover">. Posisi lewat
  * object-position (persentase, jadi konsisten di semua lebar layar); zoom lewat
  * transform dengan titik tumpu = titik fokus yang sama (transform-origin).
