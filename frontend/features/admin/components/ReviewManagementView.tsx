@@ -1,19 +1,20 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { Star, Eye, EyeOff, MessageSquare, MessageSquareText, Search, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Star, Eye, EyeOff, MessageSquare, MessageSquareText, X } from "lucide-react";
 import { DataTable } from "@/components/shared/DataTable";
 import { RowActions } from "@/components/shared/RowActions";
 import { RatingStars } from "@/components/ui/RatingStars";
 import { reviewService, ReviewStatus, ReviewAdminReply } from "@/services/reviewService";
 import { useAdminCategoryStore } from "@/stores/adminCategoryStore";
 import { useToastStore } from "@/stores/toastStore";
-import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { getApiErrorMessage } from "@/lib/apiTypes";
 import { formatDate } from "@/utils/formatDate";
 import { cn } from "@/utils/cn";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { ReviewReplyModal } from "@/features/admin/components/ReviewReplyModal";
+import { ProductSuggestionSearchInput } from "@/features/admin/components/ProductSuggestionSearchInput";
+import type { ProductSuggestion } from "@/utils/productSuggestion";
 
 interface AdminReviewItem {
   id: string;
@@ -73,6 +74,14 @@ const ALL_CATEGORIES = "all";
  * jumlah review sudah sangat banyak, dan tetap bisa dipakai bersamaan dengan
  * filter Rating & moderasi Status yang sudah ada (semuanya AND, tidak saling
  * merusak).
+ *
+ * UPDATE — Suggestion Produk di Search Bar: saat admin mengetik nama produk, muncul daftar
+ * suggestion produk (Product API sungguhan, lihat `ProductSuggestionSearchInput` +
+ * `useProductSuggestions` yang juga dipakai Navbar halaman user). Memilih satu produk mengisi
+ * search bar dengan namanya DAN memfilter review memakai `productId` produk itu (parameter yang
+ * sudah didukung GET /reviews) — bukan pencocokan teks, supaya produk bernama mirip
+ * ("Kaos Polos" vs "Kaos Polos Premium") tidak ikut tercampur. Mengubah teks setelah memilih
+ * melepas pilihan itu dan kembali ke pencarian teks biasa (Nama Produk/SKU/Nama User).
  */
 export function ReviewManagementView() {
   const [reviews, setReviews] = useState<AdminReviewItem[]>([]);
@@ -81,7 +90,13 @@ export function ReviewManagementView() {
 
   // UPDATE — Search Bar (Nama Produk/SKU/Nama User) + Filter Kategori.
   const [searchInput, setSearchInput] = useState("");
-  const debouncedSearch = useDebouncedValue(searchInput, 300);
+  // Produk yang dipilih dari suggestion (null = pencarian teks biasa).
+  const [selectedProduct, setSelectedProduct] = useState<ProductSuggestion | null>(null);
+  // Filter yang benar-benar dikirim ke GET /reviews. Teks yang diketik diterapkan setelah jeda 300ms;
+  // produk yang dipilih diterapkan langsung. Dipisah dari `searchInput` supaya memilih produk tidak
+  // memicu request ganda dan melepas pilihan tidak sempat menampilkan hasil pencarian teks yang usang.
+  const [appliedSearch, setAppliedSearch] = useState("");
+  const [appliedProductId, setAppliedProductId] = useState<string | null>(null);
   const [categoryFilter, setCategoryFilter] = useState<string>(ALL_CATEGORIES);
 
   const [replyingReview, setReplyingReview] = useState<AdminReviewItem | null>(null);
@@ -104,19 +119,60 @@ export function ReviewManagementView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const categoryNameById = useMemo(
+    () => Object.fromEntries(categories.map((c) => [c.id, c.namaKategori])) as Record<string, string>,
+    [categories]
+  );
+
   useEffect(() => {
+    if (selectedProduct) {
+      setAppliedProductId(selectedProduct.id);
+      setAppliedSearch("");
+      return;
+    }
+    const timeout = setTimeout(() => {
+      setAppliedProductId(null);
+      setAppliedSearch(searchInput.trim());
+    }, 300);
+    return () => clearTimeout(timeout);
+  }, [searchInput, selectedProduct]);
+
+  useEffect(() => {
+    let cancelled = false;
     setIsLoading(true);
     reviewService
       .getAll({
         rating: ratingFilter === "all" ? undefined : ratingFilter,
         categoryId: categoryFilter === ALL_CATEGORIES ? undefined : categoryFilter,
-        search: debouncedSearch.trim() || undefined,
+        productId: appliedProductId ?? undefined,
+        search: appliedProductId ? undefined : appliedSearch || undefined,
       })
-      .then(setReviews)
-      .catch((err) => showToast(getApiErrorMessage(err, "Gagal memuat ulasan"), "error"))
-      .finally(() => setIsLoading(false));
+      .then((data) => {
+        if (!cancelled) setReviews(data);
+      })
+      .catch((err) => {
+        if (!cancelled) showToast(getApiErrorMessage(err, "Gagal memuat ulasan"), "error");
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoading(false);
+      });
+    // Respons usang (request lama yang selesai belakangan) tidak boleh menimpa hasil terbaru.
+    return () => {
+      cancelled = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ratingFilter, categoryFilter, debouncedSearch]);
+  }, [ratingFilter, categoryFilter, appliedSearch, appliedProductId]);
+
+  function handleSearchChange(value: string) {
+    setSearchInput(value);
+    // Mengubah teks setelah memilih produk = kembali ke pencarian teks biasa.
+    if (selectedProduct && value !== selectedProduct.name) setSelectedProduct(null);
+  }
+
+  function handleSelectProduct(product: ProductSuggestion) {
+    setSearchInput(product.name);
+    setSelectedProduct(product);
+  }
 
   async function handleConfirmDelete() {
     if (!reviewToDelete || isDeleting) return;
@@ -160,14 +216,20 @@ export function ReviewManagementView() {
 
   function handleResetFilter() {
     setSearchInput("");
+    setSelectedProduct(null);
+    setAppliedSearch("");
+    setAppliedProductId(null);
     setCategoryFilter(ALL_CATEGORIES);
     setRatingFilter("all");
   }
 
-  const isFilterActive = debouncedSearch.trim().length > 0 || categoryFilter !== ALL_CATEGORIES || ratingFilter !== "all";
+  const isFilterActive =
+    appliedSearch.length > 0 || appliedProductId !== null || categoryFilter !== ALL_CATEGORIES || ratingFilter !== "all";
 
   const emptyTitle = isLoading
     ? "Memuat..."
+    : appliedProductId && categoryFilter === ALL_CATEGORIES && ratingFilter === "all"
+    ? "Belum ada ulasan untuk produk ini."
     : isFilterActive
     ? "Tidak ada ulasan yang sesuai dengan pencarian."
     : "Belum ada ulasan";
@@ -179,16 +241,15 @@ export function ReviewManagementView() {
           Mobile → ditumpuk vertikal (flex-col) kalau ruang tidak cukup, sama
           persis dengan pola layout di ProductManagementView. */}
       <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center">
-        <div className="relative w-full sm:max-w-xs">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400" />
-          <input
-            type="text"
-            value={searchInput}
-            onChange={(e) => setSearchInput(e.target.value)}
-            placeholder="Cari nama produk, SKU, atau nama pengguna..."
-            className="w-full rounded-lg border border-neutral-200 bg-white py-2.5 pl-9 pr-3 text-sm text-neutral-900 outline-none focus:border-neutral-900"
-          />
-        </div>
+        <ProductSuggestionSearchInput
+          value={searchInput}
+          onChange={handleSearchChange}
+          onSelect={handleSelectProduct}
+          selectedProductId={selectedProduct?.id ?? null}
+          categoryId={categoryFilter === ALL_CATEGORIES ? undefined : categoryFilter}
+          categoryNameById={categoryNameById}
+          placeholder="Cari nama produk, SKU, atau nama pengguna..."
+        />
 
         <select
           value={categoryFilter}
@@ -213,6 +274,15 @@ export function ReviewManagementView() {
           </button>
         )}
       </div>
+
+      {selectedProduct && (
+        <p data-testid="selected-product-note" className="mb-3 text-xs text-neutral-500">
+          Menampilkan ulasan khusus produk <strong className="text-neutral-700">{selectedProduct.name}</strong>
+          {selectedProduct.sku && <span> (SKU: {selectedProduct.sku})</span>}
+          {selectedProduct.disambiguator && <span> ({selectedProduct.disambiguator})</span>}. Ubah teks pencarian untuk
+          mencari kembali berdasarkan teks.
+        </p>
+      )}
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
         {FILTERS.map((f) => (

@@ -1,6 +1,6 @@
 import { apiClient } from "@/lib/apiClient";
 import { ApiResponse } from "@/lib/apiTypes";
-import { Product, ProductFeature, ProductVariant } from "@/types/product";
+import { Product, ProductFeature, ProductImage, ProductVariant } from "@/types/product";
 
 interface GetProductsParams {
   categoryId?: string;
@@ -157,6 +157,17 @@ export const productService = {
     const { data } = await apiClient.post(`/products/${productId}/images`, formData, {
       headers: { "Content-Type": "multipart/form-data" },
       signal: options.signal,
+    });
+    return data.data;
+  },
+
+  /**
+   * Simpan urutan galeri umum. `orderedIds` = SEMUA id foto galeri produk dalam urutan akhir.
+   * Hanya mengubah sort_order di server (tanpa upload ulang). Mengembalikan seluruh `images` produk.
+   */
+  async reorderGalleryImages(productId: string, orderedIds: string[]) {
+    const { data } = await apiClient.patch<ApiResponse<ProductImage[]>>(`/products/${productId}/images/reorder`, {
+      orderedIds,
     });
     return data.data;
   },

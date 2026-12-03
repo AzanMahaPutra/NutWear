@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { SlidersHorizontal } from "lucide-react";
 import { Container } from "@/components/ui/Container";
 import { Modal } from "@/components/ui/Modal";
@@ -12,8 +12,9 @@ import { ProductFilterSidebar } from "@/features/product/components/ProductFilte
 import { SortDropdown } from "@/features/product/components/SortDropdown";
 import { useFilteredProducts } from "@/features/product/hooks/useFilteredProducts";
 import { DEFAULT_FILTER_STATE } from "@/features/product/types/filter";
-import { Product, ProductColor, Category } from "@/types/product";
-import { enrichProduct } from "@/utils/enrichProduct";
+import { Product, Category } from "@/types/product";
+import { deriveAvailableColors } from "@/features/product/utils/availableColors";
+import { applyFilterToSearchParams, FILTER_URL_CHANGE_EVENT } from "@/features/product/utils/filterQuery";
 
 const PAGE_SIZE = 8;
 
@@ -26,6 +27,22 @@ interface ProductShopViewProps {
   initialKategoriId?: string;
   /** true = filter New Arrival langsung aktif saat halaman Produk dibuka. */
   initialNewArrival?: boolean;
+  /**
+   * Alignment item produk pada baris yang tidak penuh.
+   * - "center" (default): baris terakhir berada di tengah — dipakai halaman Kategori Detail.
+   * - "start": semua baris selalu dimulai dari kiri — dipakai halaman Produk.
+   */
+  itemAlign?: "start" | "center";
+  /** Filter awal (dari URL, mis. hasil filter di search bar Navbar). Menimpa initialKategoriId bila diisi. */
+  initialKategoriIds?: string[];
+  initialUkuran?: string[];
+  initialWarna?: string[];
+  /**
+   * true = setiap perubahan filter ditulis ke query string URL (history.replaceState, tanpa
+   * navigasi/fetch ulang) supaya filter di search bar Navbar selalu mencerminkan filter aktif
+   * di halaman ini. Hanya dipakai halaman Produk.
+   */
+  syncFiltersToUrl?: boolean;
 }
 
 function toggleInArray(arr: string[], value: string) {
@@ -44,11 +61,18 @@ export function ProductShopView({
   initialSearch = "",
   initialKategoriId,
   initialNewArrival = false,
+  itemAlign = "center",
+  initialKategoriIds,
+  initialUkuran,
+  initialWarna,
+  syncFiltersToUrl = false,
 }: ProductShopViewProps) {
   const [filter, setFilter] = useState({
     ...DEFAULT_FILTER_STATE,
     search: initialSearch,
-    kategoriIds: initialKategoriId ? [initialKategoriId] : DEFAULT_FILTER_STATE.kategoriIds,
+    kategoriIds: initialKategoriIds ?? (initialKategoriId ? [initialKategoriId] : DEFAULT_FILTER_STATE.kategoriIds),
+    ukuran: initialUkuran ?? DEFAULT_FILTER_STATE.ukuran,
+    warna: initialWarna ?? DEFAULT_FILTER_STATE.warna,
     newArrival: initialNewArrival,
   });
   const [page, setPage] = useState(1);
@@ -57,15 +81,29 @@ export function ProductShopView({
   const activeFilterCount =
     filter.kategoriIds.length + filter.ukuran.length + filter.warna.length + (filter.newArrival ? 1 : 0);
 
-  const availableColors: ProductColor[] = useMemo(() => {
-    const map = new Map<string, ProductColor>();
-    products.forEach((p) => enrichProduct(p).colors?.forEach((c) => map.set(c.code, c)));
-    return Array.from(map.values());
-  }, [products]);
+  const availableColors = useMemo(() => deriveAvailableColors(products), [products]);
 
   const filtered = useFilteredProducts(products, filter);
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const paginated = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+
+  // Sinkronkan filter aktif ke URL (tanpa navigasi) agar search bar Navbar membaca filter yang sama.
+  useEffect(() => {
+    if (!syncFiltersToUrl || typeof window === "undefined") return;
+    const params = applyFilterToSearchParams(new URLSearchParams(window.location.search), {
+      kategoriIds: filter.kategoriIds,
+      ukuran: filter.ukuran,
+      warna: filter.warna,
+      newArrival: filter.newArrival,
+    });
+    const qs = params.toString();
+    const next = `${window.location.pathname}${qs ? `?${qs}` : ""}${window.location.hash}`;
+    const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    if (next !== current) {
+      window.history.replaceState(null, "", next);
+      window.dispatchEvent(new Event(FILTER_URL_CHANGE_EVENT));
+    }
+  }, [syncFiltersToUrl, filter.kategoriIds, filter.ukuran, filter.warna, filter.newArrival]);
 
   // UPDATE 05 — Baris terakhir daftar produk berada di tengah (halaman Produk &
   // Kategori Detail). Layout dipindah dari CSS grid ke flex-wrap + justify-center:
@@ -75,7 +113,12 @@ export function ProductShopView({
   // 4 kolom mulai sm) dan gap-x-6 (1.5rem) sehingga ukuran card, gap, dan jumlah
   // kolom tidak berubah. Rumus: (100% - (kolom-1) * gap) / kolom.
   //   2 kolom -> calc(50% - 0.75rem)   | 4 kolom -> calc(25% - 1.125rem)
-  const productGridClassName = "flex flex-wrap justify-center gap-x-6 gap-y-10";
+  //
+  // Alignment baris dikontrol prop itemAlign: "center" -> justify-center (Kategori Detail),
+  // "start" -> justify-start (halaman Produk, item selalu mulai dari kiri).
+  const productGridClassName = `flex flex-wrap ${
+    itemAlign === "start" ? "justify-start" : "justify-center"
+  } gap-x-6 gap-y-10`;
   const productCardClassName = "w-[calc(50%-0.75rem)] sm:w-[calc(25%-1.125rem)]";
 
   function updateFilter<K extends keyof typeof filter>(key: K, value: (typeof filter)[K]) {

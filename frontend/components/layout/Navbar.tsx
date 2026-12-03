@@ -3,9 +3,10 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { Search, SlidersHorizontal, Heart, ShoppingCart, User, ImageOff } from "lucide-react";
 import { Container } from "@/components/ui/Container";
+import { Modal } from "@/components/ui/Modal";
 import { Logo } from "@/components/ui/Logo";
 import { IconLink } from "@/components/ui/IconLink";
 import { NavbarCategoryMenu } from "@/components/layout/NavbarCategoryMenu";
@@ -15,8 +16,18 @@ import { useCartStore } from "@/stores/cartStore";
 import { useWishlistStore } from "@/stores/wishlistStore";
 import { useAuthStore } from "@/stores/authStore";
 import { useNotificationStore } from "@/stores/notificationStore";
-import { useDebouncedValue } from "@/hooks/useDebouncedValue";
-import { productService } from "@/services/productService";
+import { useProductSuggestions } from "@/hooks/useProductSuggestions";
+import { SearchFilterPanel } from "@/features/product/components/SearchFilterPanel";
+import { applyProductFilter } from "@/features/product/hooks/useFilteredProducts";
+import { DEFAULT_FILTER_STATE } from "@/features/product/types/filter";
+import {
+  buildProdukHref,
+  countActiveFilters,
+  EMPTY_URL_FILTER,
+  FILTER_URL_CHANGE_EVENT,
+  parseFilterFromSearchParams,
+  UrlFilterState,
+} from "@/features/product/utils/filterQuery";
 import { formatCurrency } from "@/utils/formatCurrency";
 import { Product } from "@/types/product";
 
@@ -28,17 +39,41 @@ const NAV_LINKS = [
 /**
  * Navbar global: logo, search bar dengan debounced live-suggestion (memanggil
  * Product API setelah user berhenti mengetik ~400ms, bukan di setiap keystroke),
+ * tombol filter pencarian (filter yang sama dengan halaman Produk, lihat SearchFilterPanel),
  * ikon wishlist/cart/profile (badge count live dari store), dan nav utama.
  */
 export function Navbar() {
   const router = useRouter();
+  const pathname = usePathname();
   const [query, setQuery] = useState("");
-  const [suggestions, setSuggestions] = useState<Product[]>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
-  const [isSearching, setIsSearching] = useState(false);
+  // Filter pencarian yang berlaku (kategori, ukuran, warna, new arrival) — sama dengan halaman Produk.
+  const [appliedFilter, setAppliedFilter] = useState<UrlFilterState>(EMPTY_URL_FILTER);
+  // Panel filter terbuka di mana: popover desktop atau modal mobile (hanya satu yang dirender).
+  const [filterOpenFrom, setFilterOpenFrom] = useState<"desktop" | "mobile" | null>(null);
+  const [panelInitialFilter, setPanelInitialFilter] = useState<UrlFilterState>(EMPTY_URL_FILTER);
   const searchBoxRef = useRef<HTMLDivElement>(null);
+  const activeFilterCount = countActiveFilters(appliedFilter);
 
-  const debouncedQuery = useDebouncedValue(query, 400);
+  // Debounced live-suggestion (hook yang sama dengan search bar Review Admin). Saat filter aktif,
+  // ambil sampai 100 produk (sama seperti halaman Produk) lalu saring dengan applyProductFilter
+  // yang sama, baru ambil 5 teratas.
+  const hasActiveFilter = activeFilterCount > 0;
+  const {
+    suggestions,
+    isFetching: isSearching,
+    isError: suggestionError,
+  } = useProductSuggestions({
+    query,
+    debounceMs: 400,
+    limit: 5,
+    fetchSize: hasActiveFilter ? 100 : 5,
+    refine: hasActiveFilter
+      ? (items: Product[], searchedQuery: string) =>
+          applyProductFilter(items, { ...DEFAULT_FILTER_STATE, ...appliedFilter, search: searchedQuery })
+      : undefined,
+    refineKey: appliedFilter,
+  });
 
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const cartItems = useCartStore((s) => s.items);
@@ -61,43 +96,76 @@ export function Navbar() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isAuthenticated]);
 
-  // Debounced live-suggestion: hanya memanggil Product API setelah user berhenti mengetik.
+  // Di halaman Produk, URL adalah sumber kebenaran keyword & filter. Keyword hanya disinkronkan saat
+  // halaman berubah (bukan saat user mengetik) supaya ketikan user tidak tertimpa.
   useEffect(() => {
-    if (!debouncedQuery.trim()) {
-      setSuggestions([]);
-      return;
+    if (pathname !== ROUTES.produk) return;
+    setQuery(new URLSearchParams(window.location.search).get("search") ?? "");
+  }, [pathname]);
+
+  // Filter ikut URL di halaman Produk: saat halaman berubah, saat sidebar halaman Produk mengubah
+  // filter (event FILTER_URL_CHANGE_EVENT), dan saat tombol back/forward browser dipakai.
+  useEffect(() => {
+    function syncFilterFromUrl() {
+      if (window.location.pathname !== ROUTES.produk) return;
+      setAppliedFilter(parseFilterFromSearchParams(new URLSearchParams(window.location.search)));
     }
-    let cancelled = false;
-    setIsSearching(true);
-    productService
-      .getAll({ search: debouncedQuery, pageSize: 5 })
-      .then(({ items }) => {
-        if (!cancelled) setSuggestions(items);
-      })
-      .catch(() => {
-        if (!cancelled) setSuggestions([]);
-      })
-      .finally(() => {
-        if (!cancelled) setIsSearching(false);
-      });
+    syncFilterFromUrl();
+    window.addEventListener(FILTER_URL_CHANGE_EVENT, syncFilterFromUrl);
+    window.addEventListener("popstate", syncFilterFromUrl);
     return () => {
-      cancelled = true;
+      window.removeEventListener(FILTER_URL_CHANGE_EVENT, syncFilterFromUrl);
+      window.removeEventListener("popstate", syncFilterFromUrl);
     };
-  }, [debouncedQuery]);
+  }, [pathname]);
 
   useEffect(() => {
     function handleClickOutside(e: MouseEvent) {
       if (searchBoxRef.current && !searchBoxRef.current.contains(e.target as Node)) {
         setShowSuggestions(false);
+        // Popover filter desktop ikut tertutup; modal mobile menutup dirinya sendiri.
+        setFilterOpenFrom((from) => (from === "desktop" ? null : from));
       }
     }
+    function handleEscape(e: KeyboardEvent) {
+      if (e.key === "Escape") setFilterOpenFrom((from) => (from === "desktop" ? null : from));
+    }
     document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
+    document.addEventListener("keydown", handleEscape);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("keydown", handleEscape);
+    };
   }, []);
+
+  /** Filter yang berlaku saat ini; di halaman Produk selalu dibaca dari URL agar tidak basi. */
+  function getCurrentFilter(): UrlFilterState {
+    if (typeof window !== "undefined" && window.location.pathname === ROUTES.produk) {
+      return parseFilterFromSearchParams(new URLSearchParams(window.location.search));
+    }
+    return appliedFilter;
+  }
+
+  function openFilter(from: "desktop" | "mobile") {
+    if (filterOpenFrom === from) {
+      setFilterOpenFrom(null);
+      return;
+    }
+    setShowSuggestions(false);
+    setPanelInitialFilter(getCurrentFilter());
+    setFilterOpenFrom(from);
+  }
+
+  function applyFilter(filter: UrlFilterState) {
+    setAppliedFilter(filter);
+    setFilterOpenFrom(null);
+    setShowSuggestions(false);
+    router.push(buildProdukHref(query, filter));
+  }
 
   function goToSearchResults() {
     setShowSuggestions(false);
-    router.push(query ? `${ROUTES.produk}?search=${encodeURIComponent(query)}` : ROUTES.produk);
+    router.push(buildProdukHref(query, getCurrentFilter()));
   }
 
   function handleSearchSubmit(e: React.FormEvent) {
@@ -127,13 +195,28 @@ export function Navbar() {
               placeholder="Search..."
               className="ml-3 w-full bg-transparent text-sm outline-none placeholder:text-neutral-400"
             />
-            <SlidersHorizontal className="h-4 w-4 shrink-0 text-neutral-300" />
+            <FilterButton
+              testId="search-filter-button-desktop"
+              isOpen={filterOpenFrom === "desktop"}
+              activeCount={activeFilterCount}
+              onClick={() => openFilter("desktop")}
+            />
           </form>
 
-          {showSuggestions && query.trim() && (
+          {filterOpenFrom === "desktop" && (
+            <div className="absolute right-0 top-full z-50 mt-2 w-[22rem] max-w-[90vw] rounded-lg border border-neutral-100 bg-white p-4 shadow-lg">
+              <SearchFilterPanel keyword={query} initialFilter={panelInitialFilter} onApply={applyFilter} />
+            </div>
+          )}
+
+          {showSuggestions && query.trim() && filterOpenFrom !== "desktop" && (
             <div className="absolute left-0 right-0 top-full z-50 mt-2 rounded-lg border border-neutral-100 bg-white shadow-lg">
               {isSearching ? (
                 <p className="p-4 text-sm text-neutral-400">Mencari...</p>
+              ) : suggestionError ? (
+                <p role="alert" className="p-4 text-sm text-red-600">
+                  Gagal memuat hasil pencarian. Coba lagi nanti.
+                </p>
               ) : suggestions.length === 0 ? (
                 <p className="p-4 text-sm text-neutral-400">Tidak ada produk ditemukan</p>
               ) : (
@@ -215,7 +298,17 @@ export function Navbar() {
             placeholder="Cari produk..."
             className="ml-3 w-full bg-transparent text-sm outline-none placeholder:text-neutral-400"
           />
+          <FilterButton
+            testId="search-filter-button-mobile"
+            isOpen={filterOpenFrom === "mobile"}
+            activeCount={activeFilterCount}
+            onClick={() => openFilter("mobile")}
+          />
         </form>
+
+        <Modal open={filterOpenFrom === "mobile"} onClose={() => setFilterOpenFrom(null)} title="Filter Pencarian">
+          <SearchFilterPanel keyword={query} initialFilter={panelInitialFilter} onApply={applyFilter} />
+        </Modal>
 
         <div className="flex divide-x divide-neutral-100 rounded-lg border border-neutral-100 text-sm font-semibold text-neutral-900">
           {NAV_LINKS.map((link) => (
@@ -228,5 +321,37 @@ export function Navbar() {
         <NavbarCategoryMenu variant="mobile" />
       </Container>
     </header>
+  );
+}
+
+interface FilterButtonProps {
+  isOpen: boolean;
+  activeCount: number;
+  onClick: () => void;
+  testId: string;
+}
+
+/** Tombol filter di dalam search bar (type="button" supaya tidak men-submit form pencarian). */
+function FilterButton({ isOpen, activeCount, onClick, testId }: FilterButtonProps) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label="Filter pencarian"
+      aria-haspopup="dialog"
+      aria-expanded={isOpen}
+      data-testid={testId}
+      className="relative ml-2 shrink-0 rounded-full p-1 text-neutral-400 transition-colors hover:text-neutral-900"
+    >
+      <SlidersHorizontal className={activeCount > 0 || isOpen ? "h-4 w-4 text-neutral-900" : "h-4 w-4"} />
+      {activeCount > 0 && (
+        <span
+          aria-label={`${activeCount} filter aktif`}
+          className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-neutral-900 px-1 text-[10px] font-bold text-white"
+        >
+          {activeCount}
+        </span>
+      )}
+    </button>
   );
 }

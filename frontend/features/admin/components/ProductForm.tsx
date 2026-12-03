@@ -17,6 +17,7 @@ import { ProductFeatureManager } from "@/features/admin/components/ProductFeatur
 import { Section, ColorField } from "@/features/admin/components/BannerForm";
 import { GENDER_OPTIONS } from "@/features/product/types/filter";
 import { useFormDraft, DraftAlertBanner, DraftSaveIndicator } from "@/hooks/useFormDraft";
+import { applyGalleryOrder, isGalleryOrderChanged } from "@/utils/galleryOrder";
 
 const productSchema = z.object({
   namaProduk: z.string().min(3, "Nama produk minimal 3 karakter"),
@@ -109,6 +110,11 @@ export function ProductForm({ initialData, onSuccess }: ProductFormProps) {
 
   const [savedProduct, setSavedProduct] = useState<Product | undefined>(initialData);
 
+  // Urutan galeri yang sedang diubah admin (daftar id; null = tidak ada perubahan). Tinggal di state
+  // form sehingga ikut tersimpan ke backend saat produk disimpan ("Simpan Perubahan" / "Selesai").
+  const [galleryOrder, setGalleryOrder] = useState<string[] | null>(null);
+  const [isSavingOrder, setIsSavingOrder] = useState(false);
+
   // Ambil data produk terbaru dari server saat modal dibuka agar sub-komponen (foto, varian, fitur) selalu up-to-date
   useEffect(() => {
     if (!initialData?.id) return;
@@ -168,6 +174,33 @@ export function ProductForm({ initialData, onSuccess }: ProductFormProps) {
       });
     }
   };
+
+  /**
+   * Kirim urutan galeri ke backend (PATCH .../images/reorder, hanya sort_order — tidak ada upload ulang).
+   * Tidak ada request bila urutan sama dengan yang tersimpan. Mengembalikan false (dan menampilkan
+   * toast) bila gagal; urutan tetap tersimpan di state sehingga admin bisa mencoba lagi.
+   */
+  async function saveGalleryOrder(): Promise<boolean> {
+    if (!savedProduct || !galleryOrder) return true;
+    if (!isGalleryOrderChanged(savedProduct.images, galleryOrder)) {
+      setGalleryOrder(null);
+      return true;
+    }
+    const orderedIds = applyGalleryOrder(savedProduct.images, galleryOrder).map((img) => img.id);
+    setIsSavingOrder(true);
+    try {
+      const images = await productService.reorderGalleryImages(savedProduct.id, orderedIds);
+      handleImagesChange(images);
+      setGalleryOrder(null);
+      showToast("Urutan galeri berhasil disimpan");
+      return true;
+    } catch (err) {
+      showToast(`Urutan galeri belum tersimpan: ${getApiErrorMessage(err)}`, "error");
+      return false;
+    } finally {
+      setIsSavingOrder(false);
+    }
+  }
 
   useEffect(() => {
     if (categories.length === 0) fetchCategories();
@@ -265,6 +298,9 @@ export function ProductForm({ initialData, onSuccess }: ProductFormProps) {
 
       clearDraft();
       setSavedProduct(product);
+      // Produk yang baru dibuat belum punya foto, jadi urutan hanya perlu disimpan untuk produk yang sudah ada.
+      // Bila gagal, modal dibiarkan terbuka (data produk sudah tersimpan) agar admin bisa mencoba lagi.
+      if (savedProduct && !(await saveGalleryOrder())) return;
       if (!initialData) {
         // Produk baru: biarkan admin lanjut menambahkan foto/varian/pasangan sebelum menutup modal.
         return;
@@ -476,6 +512,9 @@ export function ProductForm({ initialData, onSuccess }: ProductFormProps) {
                 variants={savedProduct.variants}
                 initialImages={savedProduct.images}
                 onImagesChange={handleImagesChange}
+                galleryOrder={galleryOrder}
+                onGalleryOrderChange={setGalleryOrder}
+                reorderDisabled={isSubmitting || isSavingOrder}
               />
             </div>
           </Section>
@@ -491,10 +530,13 @@ export function ProductForm({ initialData, onSuccess }: ProductFormProps) {
 
           <button
             type="button"
-            onClick={onSuccess}
-            className="w-full rounded-full border border-neutral-300 py-2.5 text-sm font-semibold text-neutral-700"
+            onClick={async () => {
+              if (await saveGalleryOrder()) onSuccess();
+            }}
+            disabled={isSubmitting || isSavingOrder}
+            className="w-full rounded-full border border-neutral-300 py-2.5 text-sm font-semibold text-neutral-700 disabled:opacity-60"
           >
-            Selesai
+            {isSavingOrder ? "Menyimpan urutan galeri..." : "Selesai"}
           </button>
         </div>
       )}

@@ -1,4 +1,5 @@
 import { FilterCheckboxGroup } from "@/components/shared/FilterCheckboxGroup";
+import { ColorFilterDropdown } from "@/features/product/components/ColorFilterDropdown";
 import { AVAILABLE_SIZES, ProductFilterState } from "@/features/product/types/filter";
 import { ProductColor, Category } from "@/types/product";
 
@@ -57,12 +58,7 @@ export function ProductFilterSidebar({
         onChange={onToggleUkuran}
       />
 
-      <FilterCheckboxGroup
-        title="Warna"
-        options={availableColors.map((c) => ({ value: c.code, label: c.code, swatch: c.hex }))}
-        selected={filter.warna}
-        onChange={onToggleWarna}
-      />
+      <ColorFilterDropdown options={availableColors} selected={filter.warna} onToggle={onToggleWarna} />
     </aside>
   );
 }

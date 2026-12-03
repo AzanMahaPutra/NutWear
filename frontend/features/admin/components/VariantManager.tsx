@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { Pencil, Trash2, Check, X, Wand2 } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Pencil, Trash2, Check, X, Wand2, Search } from "lucide-react";
 import { ProductVariant } from "@/types/product";
 import { productService } from "@/services/productService";
 import { stockService } from "@/services/stockService";
@@ -10,6 +10,7 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { useToastStore } from "@/stores/toastStore";
 import { getApiErrorMessage } from "@/lib/apiTypes";
 import { AVAILABLE_SIZES } from "@/features/product/types/filter";
+import { filterVariants } from "@/utils/variantSearch";
 import { useFormDraft, DraftAlertBanner, DraftSaveIndicator } from "@/hooks/useFormDraft";
 
 interface VariantManagerProps {
@@ -47,6 +48,10 @@ interface VariantGeneratorDraft {
  * Edit/hapus varian yang sudah ada langsung memanggil PUT/DELETE
  * /products/variants/:variantId — perubahan (mis. stok) tersimpan di baris
  * varian yang sama, tidak membuat varian baru.
+ *
+ * Search varian (ukuran / warna / SKU) hanya menyaring TAMPILAN: state
+ * `variants` tetap memuat seluruh varian, edit/hapus selalu bekerja pada
+ * `variants` (bukan pada hasil filter), dan mengetik tidak memicu request API.
  */
 export function VariantManager({ productId, initialVariants, onVariantsChange }: VariantManagerProps) {
   const [variants, setVariants] = useState(initialVariants);
@@ -112,6 +117,17 @@ export function VariantManager({ productId, initialVariants, onVariantsChange }:
       setSelectedSizes([]);
     },
   });
+
+  // Keyword pencarian daftar varian (display-only; tidak mengubah `variants`).
+  const [variantQuery, setVariantQuery] = useState("");
+  const isSearching = variantQuery.trim().length > 0;
+  const visibleVariants = useMemo(() => filterVariants(variants, variantQuery), [variants, variantQuery]);
+
+  // Kalau semua varian habis (mis. dihapus), kotak search ikut disembunyikan —
+  // reset keyword supaya varian yang dibuat berikutnya tidak tersaring keyword lama.
+  useEffect(() => {
+    if (variants.length === 0) setVariantQuery("");
+  }, [variants.length]);
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editValues, setEditValues] = useState<EditableFields | null>(null);
@@ -212,7 +228,12 @@ export function VariantManager({ productId, initialVariants, onVariantsChange }:
       const next = variants.map((v) => (v.id === variantId ? updated : v));
       setVariants(next);
       onVariantsChange?.(next);
-      showToast("Varian berhasil diperbarui");
+      const stillMatches = filterVariants([updated], variantQuery).length > 0;
+      showToast(
+        stillMatches
+          ? "Varian berhasil diperbarui"
+          : "Varian berhasil diperbarui (tidak cocok dengan pencarian saat ini, jadi tidak tampil di daftar)"
+      );
       cancelEdit();
     } catch (err) {
       showToast(getApiErrorMessage(err), "error");
@@ -252,8 +273,56 @@ export function VariantManager({ productId, initialVariants, onVariantsChange }:
       <h4 className="mb-2 text-sm font-semibold text-neutral-800">Varian (Ukuran / Warna / SKU / Stok)</h4>
 
       {variants.length > 0 && (
+        <div className="mb-2">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-neutral-400" />
+            <input
+              type="search"
+              value={variantQuery}
+              onChange={(e) => setVariantQuery(e.target.value)}
+              onKeyDown={(e) => {
+                // Cegah Enter men-submit form induk; search hanya menyaring tampilan.
+                if (e.key === "Enter") e.preventDefault();
+              }}
+              placeholder="Cari varian (ukuran, warna, atau SKU)"
+              aria-label="Cari varian"
+              className="w-full rounded-md border border-neutral-200 py-2 pl-8 pr-8 text-xs outline-none focus:border-neutral-900"
+            />
+            {variantQuery && (
+              <button
+                type="button"
+                onClick={() => setVariantQuery("")}
+                aria-label="Hapus pencarian varian"
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-neutral-400 hover:text-neutral-700"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+          {isSearching && (
+            <p className="mt-1 text-[11px] text-neutral-500" aria-live="polite">
+              Menampilkan {visibleVariants.length} dari {variants.length} varian
+            </p>
+          )}
+        </div>
+      )}
+
+      {variants.length > 0 && visibleVariants.length === 0 && (
+        <div className="mb-3 rounded-md bg-neutral-50 px-3 py-4 text-center text-xs text-neutral-500">
+          <p>Tidak ada varian yang cocok dengan &quot;{variantQuery.trim()}&quot;.</p>
+          <button
+            type="button"
+            onClick={() => setVariantQuery("")}
+            className="mt-1 font-semibold text-neutral-800 underline"
+          >
+            Hapus pencarian
+          </button>
+        </div>
+      )}
+
+      {visibleVariants.length > 0 && (
         <div className="mb-3 space-y-1.5">
-          {variants.map((v) => {
+          {visibleVariants.map((v) => {
             const isEditing = editingId === v.id;
             return (
               <div key={v.id} className="rounded-md bg-neutral-50 px-3 py-2 text-xs">

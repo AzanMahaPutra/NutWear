@@ -1,332 +1,528 @@
-# CHANGELOG UPDATE 12 (FINAL) — Audit Akhir Tahap 2–11
+# UPDATE 07 — Audit Akhir (Update 02–06)
 
-Audit seluruh 11 kelompok update. Hanya masalah yang terbukti yang diperbaiki; tidak ada fitur baru,
-tidak ada perubahan Midtrans/secret/fitur lama. Baseline = `Nutss_Update_11.zip`.
+Tahap ini adalah **audit, bukan fitur baru**. Baseline = `Nutss_Update_06.zip` (hasil ZIP yang diunggah).
+Tidak ada baris kode produksi yang diubah — audit menemukan implementasi Update 02–06 sudah sesuai
+klaim changelog masing-masing dan seluruh pengujian yang tercatat benar-benar bisa dijalankan ulang
+dengan hasil yang sama. Satu-satunya perubahan isi ZIP di tahap ini adalah kebersihan paket (lihat
+"Isi & pengecualian ZIP" di bawah) dan pembaruan dokumen ini.
 
-## Ringkasan semua update (tahap 2–11)
+## Area yang diaudit (sesuai permintaan)
 
-| Tahap | Topik | Catatan |
-|---|---|---|
-| 02 | Periode promo di card produk + perbaikan klik card | Rinci di bagian UPDATE 02 di bawah |
-| 03 | Konfirmasi Update/Delete admin | **Tidak ada changelog tahap ini di ZIP.** Delete terkonfirmasi di semua halaman admin; Update hanya untuk toggle aktif/status (lihat "Temuan terbuka") |
-| 04 | Draft otomatis formulir | **Tidak ada changelog tahap ini di ZIP.** Hook `hooks/useFormDraft.tsx`; diperbaiki di Update 12 |
-| 05 | Alignment daftar Produk & Kategori | Rinci di bawah |
-| 06 | Search & filter varian stok | **Tidak ada changelog tahap ini di ZIP.** Jalur RPC `inventory_products` (migrasi `20260729_inventory_grouped_by_product.sql`) + endpoint lama `/stock/inventory` |
-| 07 | Laporan transaksi: search, ekspor CSV terpilih, 3 mode chart | Rinci di bawah |
-| 08 | Search pelanggan (username & email) | Rinci di bawah |
-| 09 | Search & hapus permohonan unban | Rinci di bawah |
-| 10 | 404 pada rute admin + otorisasi backend | Rinci di bawah |
-| 11 | Rate limit login 5 menit persisten | Rinci di bawah |
+1. Alignment daftar produk halaman Produk dimulai dari kiri (Update 02).
+2. Filter warna dropdown checkbox + search nama/color ID (Update 02).
+3. Tombol filter pada search bar Navbar memfilter hasil pakai filter halaman Produk (Update 03).
+4. Search varian (ukuran/warna/SKU) di Card Form `/admin/produk` (Update 04).
+5. Drag & drop urutan galeri produk (Update 05).
+6. Suggestion produk pada search bar `/admin/review` (Update 06).
 
-Isi tahap 03, 04, 06 di atas hanya dapat dipastikan dari kode, bukan dari catatan tahap aslinya.
+## Metode audit
 
-## Perubahan Update 12 (audit)
+- Membaca ulang kode yang benar-benar ada di repo untuk tiap area (bukan hanya daftar file di
+  changelog lama): `ProductShopView.tsx`, `app/(shop)/produk/page.tsx`, `app/(shop)/kategori/[id]/page.tsx`,
+  `CategoryGrid.tsx`, `ColorFilterDropdown.tsx`, `utils/colorFilter.ts`, `Navbar.tsx`,
+  `SearchFilterPanel.tsx`, `features/product/utils/filterQuery.ts`, `VariantManager.tsx`,
+  `utils/variantSearch.ts`, `ProductPhotoManager.tsx`, `ProductForm.tsx`, `utils/galleryOrder.ts`,
+  migrasi `20261112_add_product_image_reorder_function.sql`, route/controller/service/repository
+  `productRoutes.js`/`productController.js`/`productService.js`/`productRepository.js` untuk endpoint
+  reorder, `hooks/useProductSuggestions.ts`, `utils/productSuggestion.ts`,
+  `ProductSuggestionSearchInput.tsx`, `ReviewManagementView.tsx`, `reviewRepository.js`.
+- Menjalankan ulang seluruh pengujian otomatis dan build dari nol (lihat hasil di bawah), bukan
+  mengutip hasil lama.
+- Memeriksa integrasi lintas layer: frontend memanggil endpoint yang benar-benar ada di backend
+  (mis. `PATCH /products/:id/images/reorder`), dan endpoint tersebut diproteksi `adminOnly` +
+  validator sebelum menyentuh database.
+- Memeriksa keamanan: pencarian file untuk pola berbahaya (`dangerouslySetInnerHTML`, `eval`,
+  `new Function`) pada seluruh `features/`, `hooks/`, `utils/`, `components/` — nihil. Highlight kata
+  kunci pada suggestion produk dirender lewat pemecahan string ke elemen JSX (`splitByMatch`), bukan
+  HTML mentah, sehingga aman dari injeksi. Fungsi SQL reorder galeri memakai parameter terikat
+  (`uuid[]`), tidak ada string SQL yang disusun manual, dan hak eksekusi dicabut dari role
+  `anon`/`authenticated` (hanya `service_role`).
+- Memeriksa secrets: tidak ada file `.env*` di dalam ZIP yang diaudit; `.gitignore` di root, frontend,
+  dan backend tetap mengecualikan `.env`; pencarian pola kredensial (`SECRET`, `API_KEY`, `PASSWORD`,
+  `TOKEN`, `PRIVATE_KEY` diikuti nilai literal panjang) di seluruh source — nihil hasil.
+- Memverifikasi isolasi alignment: halaman Produk memakai `itemAlign="start"`, halaman Kategori Detail
+  tidak mengubah prop (`default: "center"`), dan grid "Jenis & Kategori" di Beranda (`CategoryGrid.tsx`)
+  tidak memakai `ProductShopView` sama sekali (komponen terpisah) — sehingga perubahan alignment Produk
+  dipastikan tidak merembet ke Kategori maupun Beranda.
+- Memverifikasi konsistensi filter: `SearchFilterPanel` (popover/modal filter Navbar) memakai ulang
+  komponen (`ProductFilterSidebar`) dan fungsi filter (`applyProductFilter`) yang **sama persis**
+  dengan halaman Produk — bukan implementasi filter kedua yang terpisah — sehingga hasil filter dari
+  search bar taut lurus dengan hasil di halaman Produk.
+- Memverifikasi request suggestion review tidak berlebihan: `useProductSuggestions` men-debounce input
+  (300ms di Review Admin) dan membatalkan/menandai respons usang lewat flag `cancelled` sebelum
+  `setState`, sehingga satu jeda ketik = satu request dan hasil API yang datang belakangan tidak pernah
+  menimpa hasil permintaan terbaru. `ProductSuggestionSearchInput` juga menonaktifkan hook
+  (`enabled: !selectedProductId`) begitu produk dipilih, sehingga memilih produk tidak memicu request
+  susulan.
 
-| File | Perubahan |
-|---|---|
-| `frontend/hooks/useFormDraft.tsx` | (1) Autosave tertunda milik item lama tidak lagi mengubah state item baru (sebelumnya item B tampak punya draft milik A pada komponen yang tidak di-remount, mis. `InventoryEditStockModal`, `ReviewReplyModal`). (2) Ketikan terakhir kini disimpan (flush ke kunci item lama) saat item berganti atau form ditutup sebelum debounce 500 ms; sebelumnya hilang. `clearDraft` tetap membatalkan autosave tertunda sehingga draft tidak hidup lagi setelah submit. |
-| `frontend/tests/FormDraft.test.tsx` (baru) | 11 tes: partisi kunci, identitas envelope, JSON rusak, field sensitif, pergantian item, flush, clearDraft, file gambar per item (stub IndexedDB + polyfill `File.arrayBuffer` hanya di tes). |
-| `backend/src/repositories/stockRepository.js` | `findInventory` (endpoint lama `GET /stock/inventory`, admin) kini memakai `normalizeSearchTerm`/`escapeLike`/`quotePostgrestValue`. Sebelumnya koma/kurung pada kata kunci bisa menyisipkan kondisi filter PostgREST dan `%`/`_` jadi wildcard. Akhiran baris CRLF dipertahankan. |
-| `backend/tests/stockInventorySearch.test.js` (baru) | 2 tes (gagal sebelum perbaikan, lolos sesudahnya). |
-| `frontend/features/admin/components/StockSettingsForm.tsx` | Baris 59: kutip di-escape (`&quot;`) — 2 error `react/no-unescaped-entities`. Teks tampilan tidak berubah. |
+## Temuan
 
-## Hasil pengujian
+**Tidak ditemukan bug fungsional, regresi, maupun celah keamanan baru** pada keenam area di atas.
+Implementasi, pengujian, dan batasan yang dicatat di CHANGELOG_UPDATE Update 02–06 (di bawah entri ini)
+diverifikasi akurat terhadap kode yang benar-benar ada di ZIP ini. Satu-satunya catatan kebersihan
+(bukan bug) yang ditemukan dan diperbaiki pada tahap ini:
+
+- Folder sisa `backend/-p` (folder kosong salah-nama, sudah disebut sebagai sisa lama sejak
+  Update 05) **dikeluarkan dari ZIP final** tahap ini. Tidak ada kode yang bergantung padanya.
+- `frontend/.next/` dan `frontend/tsconfig.tsbuildinfo` (hasil `next build`/`tsc` yang dijalankan
+  selama audit ini) dibersihkan sebelum pengepakan ZIP; keduanya adalah output build yang dibuat
+  ulang otomatis oleh `next build`/`npm run build`, bukan bagian dari source.
+
+Catatan "Temuan di luar lingkup (TIDAK diubah)" yang sudah ada di tiap entri Update 02–06 di bawah
+(mis. `pageSize` string-concatenation di `productRepository.findAll` untuk halaman ≥2, cover galeri di
+beberapa tempat lain yang belum tie-break galeri-dulu, dll.) **tetap tidak diubah** pada tahap audit
+ini karena berada di luar enam area yang diminta dan mengubahnya berisiko menyentuh perilaku yang
+tidak diminta untuk disentuh.
+
+## Hasil pengujian (dijalankan ulang dari nol pada tahap audit ini)
 
 | Pemeriksaan | Hasil |
 |---|---|
-| `tsc --noEmit` (frontend) | Bersih |
-| Build frontend (Next 16.2.10) | Lolos, 32 halaman (env Supabase placeholder; nilai asli wajib di produksi) |
-| Tes frontend (vitest) | 63/63 |
-| Tes backend (`npm test`) | 74/74 |
-| Tes integrasi rate limit di PostgreSQL 16 sekali-pakai (`TEST_DATABASE_URL`) | 8/8 (dijalankan pada database sandbox, bukan produksi; tidak ikut `npm test`) |
-| Lint | Proyek **tidak punya konfigurasi ESLint** dan `next lint` tidak ada di Next 16. Dengan konfigurasi sementara (`next/core-web-vitals`, tidak disertakan): 0 error, 2 warning `exhaustive-deps` di `InventoryProductDetailModal.tsx` (tidak diubah) |
-| Kecocokan API | 103 panggilan frontend ↔ 109 rute backend: semua cocok |
-| CSV | `csvField` diuji: `= + - @`, tab, CR/LF, spasi/NBSP di depan → diberi awalan `'`; kutip digandakan; BOM + `sep=,` |
+| `backend: npm install` | Sukses, 238 package |
+| `backend: npm test` (`node --test tests/*.test.js`) | **84/84 lulus** |
+| `frontend: npm install` | Sukses, 566 package |
+| `frontend: npx tsc --noEmit` | Lulus, 0 error |
+| `frontend: npx vitest run` (seluruh suite) | **182/182 lulus**, 12 file |
+| `frontend: npx next build` (env dummy via variabel shell) | Sukses — 32 route, termasuk `/admin/produk`, `/admin/review`, `/produk`, `/kategori/[id]` |
+| `frontend: eslint` | **Tidak dapat dijalankan** — proyek tidak memiliki file konfigurasi ESLint (`.eslintrc*`/`eslint.config.*`); `next lint` juga tidak berfungsi tanpa konfigurasi tersebut. Kondisi ini sudah ada sejak Update 02 dan bukan sesuatu yang perlu "diperbaiki" oleh audit ini (membuat konfigurasi ESLint = fitur baru yang tidak diminta) |
 
-## Instruksi migrasi
+Tidak ada dependency baru yang ditambahkan pada tahap audit ini (`package.json`/`package-lock.json`
+kedua proyek tidak diubah).
 
-Tidak ada migrasi baru di Update 12. Migrasi terbaru dari tahap sebelumnya: `backend/src/database/migrations/20261023_login_rate_limit_status.sql`
-(jalankan SEBELUM deploy backend baru; satu transaksi, idempotent, tidak menghapus data; hanya me-drop lalu membuat ulang fungsi `rate_limit_hit`).
-Tidak ada operasi destruktif yang dijalankan pada produksi.
+## Keterbatasan audit ini (jujur)
 
-## Konfigurasi manual
+- Tidak ada riwayat Git di dalam ZIP (`.git/` tidak ada di root/`backend`/`frontend`), sehingga "file
+  yang benar-benar berubah per tahap" diverifikasi dengan membaca ulang isi file saat ini dan
+  mencocokkannya ke klaim tiap entri CHANGELOG_UPDATE Update 02–06 (lihat "Metode audit" di atas),
+  bukan dengan `git diff` antar tahap.
+- Sama seperti seluruh tahap sebelumnya: tidak ada akses ke instance Supabase/PostgreSQL maupun
+  browser (Chromium) sungguhan di lingkungan audit ini, sehingga verifikasi visual
+  desktop/mobile langsung di browser dan uji migrasi SQL terhadap Postgres sungguhan **tidak diulang**
+  pada tahap ini — audit mengandalkan hasil pengujian terdahulu (unit/integration test Postgres 16 di
+  Update 05) yang sudah tercatat lulus, ditambah pembacaan kode SQL migrasi secara manual (lihat
+  "Metode audit" di atas) untuk memastikan tidak ada regresi.
 
-- `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_API_URL` (frontend).
-- Di luar Vercel: `TRUST_PROXY=1` dan `RATE_LIMIT_STORE=supabase` agar rate limit memakai IP klien dan database.
-- Secret/Midtrans tidak diubah dan tidak disertakan.
+## Isi & pengecualian ZIP (`Nutss_Update_07_Final.zip`)
 
-## Temuan terbuka (tidak diubah — butuh keputusan)
-
-1. Konfirmasi **Update**: simpan form edit Produk/Kategori/Banner/Hero Banner, ubah status pesanan, setujui/tolak unban, edit stok, dan simpan balasan review dijalankan tanpa dialog. Tidak diubah karena spesifikasi tahap 03 tidak tersedia.
-2. Belum diperiksa secara runtime: layout responsif dan interaksi mouse/keyboard/touch (hanya tinjauan kode; tes komponen ada untuk Pelanggan, Unban, Login, AdminAccess, Draft).
-3. Tidak ada tes otomatis untuk promo/klik card, konfirmasi admin, laporan transaksi di frontend, dan stok.
-4. Changelog tahap 03, 04, 06 tidak ada (lihat tabel).
-
----
-
-# CHANGELOG UPDATE 11 — Rate Limit Login: Blokir 5 Menit yang Persisten (Bertahan Setelah Refresh)
-
-Tahap ini hanya mengerjakan rate limit login. Baseline = hasil UPDATE 10 (`Nutss_Update_10.zip`); ZIP ini =
-baseline + perubahan tahap ini. Catatan UPDATE 10 dan sebelumnya dipertahankan di bawah file ini.
-
-## Kondisi awal (hasil membaca kode, bukan asumsi)
-
-Path aktual yang diperiksa — semuanya ada di lokasi yang disebut: `frontend/features/auth/components/LoginForm.tsx`,
-`frontend/app/(auth)/login/page.tsx`, `frontend/services/authService.ts`, `frontend/lib/apiClient.ts`, `frontend/lib/apiTypes.ts`,
-`backend/src/routes/authRoutes.js`, `controllers/authController.js`, `services/authService.js`, `middlewares/rateLimiter.js`,
-`middlewares/rateLimitStore.js`, `config/supabase.js`, `config/env.js`, `database/migrations/20260728_create_rate_limits.sql`,
-`utils/AppError.js`, `middlewares/errorHandler.js`, `app.js`, `server.js`, `utils/cookie.js`.
-
-Seluruh implementasi rate limit yang terhubung dengan login:
-
-| Lapisan | Kondisi awal |
-|---|---|
-| `/auth/login` | 2 limiter berurutan: per **IP** (30) dan per **IP + hash email** (10), window 10 menit, **cooldown 10 menit**. Counter di Postgres lewat fungsi `rate_limit_hit` (mode `supabase`) atau memori proses (mode `memory`, default di lokal). |
-| `/auth/register`, `/google`, `/forgot-password` | `authLimiter` (20 / 15 menit, memori per-instance) — **tidak diubah**. |
-| Global (`app.js`) | 2000 / 15 menit per IP, memori per-instance — **tidak diubah**. |
-| Frontend | `cooldownMessage` = `useState` + `setTimeout` di `LoginForm`. **Tidak ada** store frontend / localStorage / API status. |
-
-### Penyebab blokir hilang setelah refresh
-
-1. **Penyebab utama (frontend):** status blokir hanya hidup sebagai state React + `setTimeout` di dalam komponen. Refresh / tab baru membuat
-   komponen baru dengan `cooldownMessage = null`, dan **tidak ada endpoint untuk menanyakan status ke backend** — form selalu tampil
-   "terbuka" walau backend masih memblokir (user baru sadar saat submit berikutnya ditolak 429).
-2. **Penyimpanan backend sudah persisten pada mode `supabase`** (kolom `blocked_until timestamptz` di `rate_limits`), jadi backend sendiri bukan
-   penyebab utama. Dua kelemahan backend yang ditemukan & diperbaiki:
-   - Saat database gagal, store **diam-diam jatuh ke counter in-memory per-instance** → di serverless proteksi terpecah antar instance dan
-     hilang saat cold start, sementara login tetap diizinkan.
-   - Sisa waktu dihitung `reset_at (jam DB) − Date.now() (jam instance)` → rentan selisih jam.
-3. Mode `memory` (default lokal) bertahan hanya selama proses hidup; tidak dibagikan antar proses dan hilang saat restart (sengaja, hanya lokal).
-
-## Yang dikerjakan
-
-### A. Durasi
-- `LOGIN_COOLDOWN_MS` 10 menit → **5 menit (300 detik)** (`rateLimiter.js`). Nilai ini dikirim ke SQL sebagai `p_cooldown_ms` — tidak ada angka kedua di DB.
-- **Batas percobaan tidak diubah:** 10 per akun(+IP) dan 30 per IP, window 10 menit. Tidak ada kebutuhan teknis terbukti untuk mengubahnya.
-- Backend = sumber kebenaran: 429 untuk request yang diblokir, endpoint baru `POST /auth/login/status` untuk membaca status.
-- Respons 429: `{ success:false, code:"LOGIN_RATE_LIMITED", message, retryAfterSeconds }` + header `Retry-After` (detik). Header `RateLimit-*`
-  **dimatikan** untuk limiter login (tidak membocorkan batas/sisa kuota); pesan tidak menyebut limiter (IP/akun) mana yang aktif.
-
-### B. Persistensi
-- **Migrasi baru** `20261023_login_rate_limit_status.sql` (tabel `rate_limits` dari migrasi 20260728 sudah memadai → **tidak diubah**):
-  - `rate_limit_status(p_key)` — pembacaan **read-only** (tanpa insert/update/lock; tidak menambah hit, tidak memperpanjang blokir).
-  - `rate_limit_hit(...)` diganti (DROP + CREATE dalam satu transaksi, aman dijalankan ulang) agar juga mengembalikan `retry_after_ms`
-    yang **dihitung di database**. Kolom lama `total_hits`, `reset_at` tetap sama.
-  - Waktu berakhir blokir = `blocked_until timestamptz` dari **jam database** (`clock_timestamp()`); sisa waktu dihitung di DB sehingga
-    tidak terpengaruh selisih jam instance ↔ database.
-  - Hak akses tetap hanya `service_role`; RLS aktif tanpa policy.
-- **Fail-closed:** `rateLimitStore.js` tidak lagi punya fallback in-memory pada mode `supabase`. Kegagalan DB / fungsi belum ada / respons tidak valid
-  → `AppError 503` ("Layanan login sedang tidak tersedia sementara…"); request **tidak** diteruskan ke Supabase Auth. Detail teknis hanya ke log server.
-- **Frontend memperoleh kembali status dari backend** lewat hook baru `useLoginRateLimit`: saat form dimuat (refresh / tab baru), saat email selesai
-  diisi, saat tab kembali aktif, dan saat countdown habis. Countdown lokal hanya tampilan — saat habis, tombol **tetap terkunci sampai backend
-  menjawab** bahwa blokir sudah berakhir.
-- **Cookie petunjuk** `nutwear_login_block` (httpOnly; atribut sama dengan cookie refresh): hanya hash email 32-hex, umur = sisa blokir. Tujuannya supaya
-  blokir tingkat-akun ditemukan lagi setelah refresh walau kolom email masih kosong. Bukan sumber kebenaran: key yang dicek selalu digabung dengan IP
-  pemanggil, jadi cookie palsu tidak berguna. Bila cookie diblokir browser (cookie pihak-ketiga), status tetap ditemukan begitu email diketik atau
-  saat submit (429).
-- Multi-instance: lihat bagian pengujian (dibuktikan pada PostgreSQL dengan dua/tiga proses terpisah; **belum** pada Supabase/Vercel sungguhan).
-
-### C. Keamanan
-- Pembatasan ganda **akun+IP** dan **IP saja** dipertahankan; limiter IP-saja menutup celah "ganti-ganti string email".
-- IP selalu dari `req.ip`; `X-Forwarded-For` hanya dipercaya bila `trust proxy` aktif (`VERCEL` atau `TRUST_PROXY=1`, tepat 1 hop — konfigurasi lama tidak
-  diubah). Teruji: tanpa trust proxy header palsu diabaikan; dengan trust proxy entri palsu di depan rantai tidak memberi bucket baru.
-- Tabel rate limit hanya berisi key `login-ip:<ip>` / `login-acct:<ip>:<hash email 32 hex>` — **tanpa password, token, atau email mentah** (teruji).
-- Respons (429 & status) identik untuk email terdaftar / tidak terdaftar (teruji). Status hanya bisa menanyakan key yang memuat IP pemanggil sendiri.
-- **Tidak ada endpoint reset/buka blokir.** `/auth/login/status` read-only; blokir hanya berakhir karena waktunya habis (teruji: 8 jalur tebakan → 404).
-- Supabase Auth tetap dipakai apa adanya (`signInWithPassword`); `authService.js` backend tidak diubah.
-- Endpoint status diberi limiter ringan 60/menit/IP (memori, best-effort, bukan proteksi login; dilewati saat `NODE_ENV=test` seperti limiter global).
-
-### D. UI
-- `LoginForm`: pesan "Terlalu banyak percobaan login…" + countdown `mm:ss` (di luar `role="alert"` agar pembaca layar tidak mengumumkan tiap detik);
-  tombol nonaktif dengan label `COBA LAGI DALAM mm:ss`. Guard UI hanya UX — jika UI belum tahu soal blokir, request tetap dikirim dan backend yang memutuskan.
-- `app/(auth)/login/page.tsx` **diperiksa, tidak perlu diubah** (hanya membungkus `LoginForm` dengan `GuestGuard`).
-
-## File yang berubah
-
-| File | Perubahan |
-|---|---|
-| `backend/src/database/migrations/20261023_login_rate_limit_status.sql` | **baru** — `rate_limit_status`, `rate_limit_hit` + `retry_after_ms` |
-| `backend/src/middlewares/rateLimiter.js` | cooldown 300 dtk, header aman, cookie petunjuk, `getLoginBlockStatus`, limiter status |
-| `backend/src/middlewares/rateLimitStore.js` | fail-closed (503), `status()`, sisa waktu dari DB, hapus fallback in-memory |
-| `backend/src/routes/authRoutes.js` | route `POST /auth/login/status` |
-| `backend/src/controllers/authController.js` | handler `loginStatus` |
-| `backend/src/validators/authValidator.js` | `loginStatusValidator` |
-| `backend/src/utils/cookie.js` | `LOGIN_BLOCK_COOKIE`, `getLoginBlockCookieOptions` |
-| `backend/tests/fakeLoginBackend.js` | **baru** — fake GoTrue + RPC rate limit |
-| `backend/tests/loginRateLimit.test.js` | **baru** — 27 tes (mode terpusat) |
-| `backend/tests/loginRateLimitMemory.test.js` | **baru** — 3 tes (mode memory) |
-| `backend/tests/loginRateLimitProxy.test.js` | **baru** — 2 tes (tanpa trusted proxy) |
-| `backend/tests/integration/*` (3 file) | **baru** — tes PostgreSQL sungguhan + lintas proses (opsional, `TEST_DATABASE_URL`) |
-| `frontend/features/auth/hooks/useLoginRateLimit.ts` | **baru** — status blokir dari backend + countdown |
-| `frontend/features/auth/components/LoginForm.tsx` | memakai hook, countdown, sinkron saat email diisi |
-| `frontend/services/authService.ts` | `getLoginBlockStatus` |
-| `frontend/lib/apiTypes.ts` | `formatCountdown` |
-| `frontend/tests/LoginRateLimit.test.tsx` | **baru** — 13 tes UI |
-| `CHANGELOG_UPDATE.md` | catatan ini |
-
-Tidak berubah: `app.js`, `server.js`, `config/env.js`, `config/supabase.js`, `AppError.js`, `errorHandler.js`, `services/authService.js` (backend),
-`apiClient.ts`, migrasi `20260728_create_rate_limits.sql` (tidak diedit; sudah mungkin terpasang di database Anda).
-
-## Hasil pengujian
-
-| Suite | Hasil |
-|---|---|
-| Backend `npm test` | **72 lulus** (40 lama + 32 baru), 0 gagal |
-| Frontend `vitest run` | **52 lulus** (39 lama + 13 baru), 0 gagal |
-| `tsc --noEmit` frontend | bersih |
-| `next build` frontend | berhasil (dengan env dummy; `/login` ter-generate) |
-| Integrasi PostgreSQL 16.15 | **8 lulus** (SQL asli + 3 proses Node terpisah) |
-
-Skenario yang diminta → di mana diuji:
-- **Percobaan gagal sampai batas / blokir 5 menit:** `loginRateLimit.test.js` (10 gagal → ke-11 = 429, `retryAfterSeconds=300`, `Retry-After: 300`, `p_cooldown_ms=300000`); IP-level (ke-31).
-- **Selama blokir:** kredensial benar tetap 429, Supabase Auth tidak dipanggil, blokir tidak diperpanjang (sisa 300→240→120).
-- **Refresh / tab baru:** backend (status via cookie petunjuk tanpa email; via email di body tanpa cookie) dan UI (`LoginRateLimit.test.tsx`: komponen dibuat ulang → blokir tampil lagi dari backend).
-- **Kedaluwarsa:** 299 dtk masih blokir, 301 dtk bebas; UI tidak membuka tombol sebelum backend menjawab (teruji, termasuk mutasi: dirusak sengaja → test gagal).
-- **Login setelah blokir berakhir:** 200 + token; kuota mulai dari awal.
-- **Kegagalan penyimpanan:** 4 mode (HTTP 500, jaringan putus, fungsi tidak ada, respons rusak) → 503 generik, login tidak diizinkan, Auth tidak dipanggil; tidak ada fallback memori (hitungan lanjut dari DB setelah pulih); proses dengan DB tak terjangkau → 503.
-- **Lintas instance (diuji terbatas):** 3 proses Node terpisah (A, B, lalu C setelah A di-`SIGKILL`) berbagi satu PostgreSQL: 6 percobaan di A + 4 di B memicu blokir; B ikut menolak; C (cold start) masih melihat blokir; atomik di bawah 40 hit paralel (tepat hit 1–10 lolos).
-- Tambahan: clock skew ±2 jam, versi SQL lama (deploy sebelum migrasi), cookie palsu, validasi, header proxy palsu.
-
-## Batasan yang disengaja / perlu diketahui (jujur)
-
-1. **Persistensi lintas instance belum diuji di Supabase/PostgREST maupun Vercel sungguhan.** Yang terbukti: SQL & store pada PostgreSQL 16 lewat jembatan `psql`
-   dengan beberapa proses Node. Jalur HTTP PostgREST (`supabase.rpc`) hanya diuji dengan fake yang meniru kontraknya. Uji staging nyata tetap disarankan.
-2. **Jalankan migrasi `20261023_login_rate_limit_status.sql` SEBELUM deploy backend.** Bila terlambat: login tetap berfungsi (store membaca `reset_at` sebagai cadangan),
-   tetapi `/auth/login/status` mengembalikan 503 dan UI hanya mengetahui blokir saat submit (429). Di production tanpa migrasi 20260728 sama sekali, login ditolak 503 (fail-closed).
-3. **Fail-closed = jika database rate limit mati, login mati** (503) — sebelumnya login tetap jalan dengan proteksi lemah. Ini disengaja sesuai permintaan.
-4. **Semua percobaan login dihitung, termasuk yang sukses** (perilaku lama dipertahankan; permintaan menyebut "percobaan gagal"). Sukses beruntun >10× dalam 10 menit dari IP+email sama akan terblokir. Bila ingin hanya yang gagal, perlu perubahan terpisah — saya tidak mengubahnya karena itu mengubah batas yang diminta tetap.
-5. **Blokir akun terikat IP.** Penyerang terdistribusi (banyak IP) mendapat 10 percobaan per IP per akun. Batas per-email lintas-IP **tidak ditambahkan**: tanpa kebutuhan terbukti, itu membuat siapa pun bisa mengunci akun korban 5 menit (DoS). Keputusan kebijakan ada pada pemilik produk.
-6. Batas per IP (30) dapat memblokir banyak pengguna di balik satu NAT/kantor (perilaku lama).
-7. **Trusted proxy** tidak diubah: di Vercel otomatis aktif; di tempat lain set `TRUST_PROXY=1` hanya bila tepat satu proxy di depan backend. Jika backend di belakang proxy tetapi `trust proxy` mati, semua pengguna akan berbagi satu IP.
-8. Cookie petunjuk di production memakai `SameSite=None; Secure` (seperti cookie refresh); browser yang memblokir cookie lintas-situs tidak akan menerimanya — fallback: email diketik / submit.
-9. Countdown memakai jam perangkat; selisih jam diatasi dengan verifikasi ke backend saat habis. Mengganti jam perangkat tidak bisa membuka blokir (backend yang memutuskan).
-10. Limiter `authLimiter` (register / Google / forgot-password) dan limiter global tetap **memori per-instance** — tidak diubah, di luar cakupan.
-11. Header `RateLimit-*` tidak lagi dikirim pada `/auth/login`.
-12. Mode `memory` (default lokal) tidak dibagikan antar proses dan hilang saat restart; production/Vercel otomatis memakai `supabase`.
-13. UI diuji dengan jsdom (Vitest), **bukan browser sungguhan / E2E**. Tes integrasi PostgreSQL tidak ikut `npm test` (butuh `psql` dan DB sekali-pakai; menjalankannya me-DROP tabel `rate_limits`):
-    `TEST_DATABASE_URL="host=… port=… user=… dbname=…" node --test tests/integration/loginRateLimit.postgres.test.js`.
-14. Direktori kosong `backend/-p` dari ZIP sebelumnya dipertahankan apa adanya.
-
-## Isi & pengecualian ZIP (`Nutss_Update_11.zip`)
-
-Dikecualikan: `.git/`, `node_modules/`, `.next/`, `build/`, `*.tsbuildinfo` (cache), file `.env`, dan ZIP lama. Seluruh source code, konfigurasi non-rahasia, migrasi,
-dan perubahan UPDATE sebelumnya dipertahankan. Setelah ekstrak: `npm install` di `frontend/` dan `backend/`, lalu buat ulang file `.env` sendiri.
+Berisi proyek terbaru lengkap (baseline ZIP yang diunggah + seluruh perubahan Update 02 s/d Update 06,
+tanpa ada yang dikembalikan ke kondisi awal). Dikecualikan: `.git/` (tidak ada di proyek ini),
+`node_modules/`, `.next/`, `dist/`, `build/`, cache & `coverage/`, `*.tsbuildinfo`, folder sisa
+`backend/-p`, file `.env`/`.env.local`/secret/token/kredensial (tidak ada di proyek ini), dan seluruh
+ZIP hasil tahap sebelumnya. Migrasi SQL (termasuk
+`20261112_add_product_image_reorder_function.sql` dari Update 05) dan seluruh konfigurasi non-rahasia
+dipertahankan. Setelah ekstrak: jalankan `npm install` di `frontend/` dan `backend/`, buat ulang file
+`.env` sendiri di kedua folder, dan — bila belum pernah dijalankan — jalankan migrasi SQL
+`20261112_add_product_image_reorder_function.sql` di Supabase SQL Editor (aman diulang) agar simpan
+urutan galeri berfungsi.
 
 ---
 
-# CHANGELOG UPDATE 10 — Akses `/admin`: Tampil sebagai 404 bagi Pengunjung yang Tidak Berhak
+# CHANGELOG UPDATE 06 — Suggestion Produk pada Search Bar Review Admin (`/admin/review`)
 
-Tahap ini hanya mengerjakan akses `/admin` dan seluruh subhalamannya. Baseline = hasil UPDATE 09
-(`Nutss_Update_09.zip`); ZIP ini = baseline + perubahan tahap ini. Catatan UPDATE 09 dan sebelumnya
-dipertahankan di bawah file ini.
+Hanya mengerjakan tahap ini. Baseline = hasil Update 05 (`Nutss_Update_05.zip`); ZIP ini = baseline + Update 06.
+Catatan Update 05 dan sebelumnya dipertahankan di bawah. **Tidak ada migrasi SQL baru, tidak ada dependency baru, tidak ada perubahan backend.**
 
-## Kondisi awal (hasil membaca kode, bukan asumsi)
+## Kondisi awal (hasil membaca kode)
 
-Path aktual yang diperiksa (semua ada, kecuali yang ditandai):
-
-- `frontend/app/admin/layout.tsx`, `frontend/app/admin/page.tsx`, `frontend/app/not-found.tsx`
-- `frontend/components/shared/AuthGuard.tsx`, `GuestGuard.tsx`, `AuthProvider.tsx`
-- `frontend/stores/authStore.ts`, `frontend/constants/routes.ts`
-- `backend/src/middlewares/authMiddleware.js`, `notFoundHandler.js`, `backend/src/routes/index.js`, `backend/src/app.js`
-- **Tidak ada** `frontend/middleware.ts` (Next.js middleware) — jadi tidak ada yang diubah/dihapus di sana.
-
-Temuan:
-
-- Layout admin sudah memakai `AuthGuard requireRole="admin"`, tetapi: belum login -> **redirect ke `/login`**;
-  login non-admin -> **redirect ke `/`**. Keduanya secara eksplisit membongkar bahwa `/admin` adalah rute yang dilindungi.
-- Setiap halaman admin mengekspor `metadata.title` ("Admin Dashboard", "Manajemen Produk", dst.). Title itu ikut
-  terkirim di HTML mentah ke siapa pun -> membocorkan keberadaan panel walau tampilan sudah 404.
-- `app/robots.ts` memuat `Disallow: /admin` — `robots.txt` bersifat publik, jadi ini juga membocorkan panel.
-- Sesi disimpan **di memori klien** (access token in-memory + refresh token httpOnly milik domain API).
-  Server Next.js **tidak punya akses ke sesi**, sehingga keputusan "boleh/tidak" hanya bisa diambil di klien
-  setelah AuthProvider selesai silent-refresh (`isInitializing=false`).
-- Backend: audit seluruh `routes/*.js` — **setiap endpoint admin (58 endpoint, termasuk upload multipart)** sudah dipasang
-  `requireAuth` + `requireRole("admin")` (langsung, via `adminOnly`, atau `router.use`). Tidak ada celah yang ditemukan,
-  jadi **kode backend tidak diubah**; yang ditambahkan hanya tes.
+- Search bar review (`ReviewManagementView`) adalah `<input>` biasa: teks di-debounce 300ms lalu dikirim sebagai `search` ke `GET /reviews`.
+  Backend (`reviewRepository.findAll`) mencocokkan `search` secara sebagian (ilike) ke **Nama Produk, SKU, atau Nama User**.
+- `GET /reviews` **sudah mendukung `productId`** (kecocokan persis) dan `reviewService.getAll` sudah menerimanya, tetapi UI belum memakainya sejak
+  dropdown "Produk" lama diganti search bar.
+- **Suggestion di halaman user ada di `Navbar.tsx`, tetapi bukan komponen yang bisa dipakai ulang**: logikanya inline (debounce 400ms ->
+  `productService.getAll({ search, pageSize })` -> state loading/error/kosong). Hanya 5 hasil, tanpa scroll, item berupa tautan ke halaman detail
+  produk, dan suggestion hanya ada di search bar desktop. Tidak ada komponen/hook autocomplete lain di proyek.
+- Endpoint produk yang tersedia dan dipakai: `GET /products?search=&categoryId=&pageSize=` (publik; `search` = ilike `nama_produk`; hanya produk
+  `is_active = true`). **Tidak ada endpoint baru yang dibuat.**
 
 ## Yang dikerjakan
 
-### Frontend
-1. **`components/shared/NotFoundView.tsx` (baru)** — isi halaman 404 dipindah ke satu komponen, dipakai oleh
-   `app/not-found.tsx` (rute yang benar-benar tidak ada) **dan** oleh guard. Karena sumbernya sama, 404 admin dan 404 asli
-   identik. Teks/markup 404 publik tidak berubah sama sekali.
-2. **`AuthGuard`** — prop baru `onDenied?: "redirect" | "not-found"` (default `"redirect"`, sehingga Profile, Keranjang,
-   Wishlist, Checkout **berperilaku persis seperti sebelumnya**). Pada mode `"not-found"`: selagi sesi dicek tampil
-   skeleton netral; bila tidak berhak (belum login atau bukan admin) render `<NotFoundView />` **di URL yang sama**,
-   tanpa redirect dan tanpa pesan. Konten dan sidebar admin tidak dirender sama sekali untuk pengunjung tidak berhak.
-   Bila admin yang sudah masuk kehilangan sesi saat sedang di halaman, ia diarahkan ke `/login` (bukan 404 yang membingungkan).
-3. **`app/admin/layout.tsx`** — memakai `onDenied="not-found"`, dan `metadata` hanya `robots: noindex, nofollow`
-   (sama seperti yang dipasang Next pada halaman 404), **tanpa title khusus**.
-4. **12 halaman `app/admin/**/page.tsx`** — `export const metadata = { title }` dihapus (judul tidak lagi ada di HTML mentah).
-5. **`AdminTopbar`** — mengatur `document.title = "<judul> | NutWear"` di sisi klien; komponen ini hanya dirender untuk admin sah,
-   jadi judul tab admin tetap ada tanpa bocor ke pengunjung lain.
-6. **`app/robots.ts`** — `/admin` dihapus dari `Disallow` (tetap: `/checkout`, `/profile`). Perlindungan indeks sekarang lewat `noindex`.
+1. **Reuse, bukan duplikasi** — logika suggestion Navbar diekstrak menjadi hook `hooks/useProductSuggestions.ts` (debounce, Product API, pembatalan
+   request usang, state `isFetching`/`isPending`/`isError`, opsi `limit`/`fetchSize`/`categoryId`/`refine`). **Navbar kini memakai hook yang sama**
+   dengan perilaku identik (pageSize 5 tanpa filter; 100 lalu disaring `applyProductFilter` + 5 teratas saat filter aktif). 16 tes Navbar yang sudah ada
+   lulus tanpa diubah.
+2. **Komponen baru `ProductSuggestionSearchInput`** (menggantikan `<input>` inline di `ReviewManagementView`, tampilan input tetap sama):
+   - Suggestion muncul setelah admin berhenti mengetik (300ms, sama dengan debounce pencarian review). Satu request per jeda, bukan per ketikan.
+   - Daftar **dapat di-scroll** (`max-h-60` mobile / `sm:max-h-72` desktop, `overflow-y-auto`, `overscroll-contain`); diminta sampai 30 produk dari API dan
+     bila total lebih banyak tampil "Menampilkan 30 dari N produk. Ketik lebih spesifik untuk mempersempit."
+   - Item menampilkan **hanya yang perlu**: thumbnail kecil, nama (bagian yang cocok di-bold), kategori, dan SKU (SKU varian pertama — sama dengan yang
+     tampil di kolom Produk tabel review). Harga, stok, dan data lain **tidak** dipakai/ditampilkan.
+   - **Nama serupa dibedakan** lewat kategori + SKU; bila nama + kategori + SKU sama persis, ditambah akhiran `ID …xxxxxx`.
+   - State: "Mencari produk...", pesan error khusus (bukan "tidak ada produk") yang menjelaskan pencarian teks tetap berjalan, dan pesan hasil kosong.
+   - Menutup saat: memilih produk, Esc, Tab/fokus pindah, klik/sentuh di luar, Enter tanpa memilih, teks dikosongkan, Reset Filter.
+   - Keyboard (↑ ↓ Enter Esc) dengan ARIA combobox/listbox (`aria-activedescendant`); mouse-down pada daftar tidak mencuri fokus input (aman di Safari/sentuh).
+   - Suggestion mengikuti **Filter Kategori** yang sedang aktif (dikirim sebagai `categoryId` ke Product API, disaring di backend).
+3. **Memilih produk = filter `productId`, bukan pencocokan teks.** Search bar terisi nama produk, dan review diambil dengan `productId` produk itu.
+   Dengan begitu "Kaos Polos" tidak ikut menarik "Kaos Polos Premium"/"Kaos Polos Oversize" (yang akan terjadi bila nama dipakai sebagai teks ilike).
+   Catatan "Menampilkan ulasan khusus produk X (SKU …)" tampil di bawah search bar.
+4. **Search tanpa memilih suggestion tidak berubah**: teks tetap dikirim sebagai `search` (Nama Produk/SKU/Nama User). Mengubah teks setelah
+   memilih produk melepas pilihan dan kembali ke pencarian teks. Filter Rating, Kategori, Reset Filter, dan moderasi tetap bekerja bersama (AND).
+5. **Perbaikan kecil terkait**: pengambilan review di `ReviewManagementView` kini membatalkan respons usang (sebelumnya respons lama yang selesai belakangan
+   bisa menimpa hasil terbaru — makin relevan karena memilih produk memicu request cepat berturutan). Filter yang diterapkan dipisah dari teks ketikan
+   (`appliedSearch`/`appliedProductId`) sehingga memilih produk tidak memicu request ganda dan melepas pilihan tidak sempat menampilkan hasil teks usang.
+   Teks "Belum ada ulasan untuk produk ini." tampil bila produk terpilih belum punya ulasan.
 
-### Yang sengaja TIDAK dilakukan
-- **Tidak ada delay/random delay buatan.** Delay hanya memperlambat dan tidak menyembunyikan apa pun yang sudah tidak dibocorkan.
-- Backend tidak diubah (lihat audit di atas). Respons API admin tanpa/dengan token salah tetap `401`, non-admin `403`
-  (kontrak API yang dipakai klien tidak diubah).
+## File yang diubah / ditambah
 
-## File yang berubah
+Frontend: `hooks/useProductSuggestions.ts` (baru), `utils/productSuggestion.ts` (baru),
+`features/admin/components/ProductSuggestionSearchInput.tsx` (baru), `tests/ReviewProductSuggestion.test.tsx` (baru),
+`features/admin/components/ReviewManagementView.tsx` (diubah), `components/layout/Navbar.tsx` (diubah: memakai hook bersama).
+Backend: tidak ada. `CHANGELOG_UPDATE.md` diperbarui.
 
-| File | Perubahan |
+## Hasil pengujian (benar-benar dijalankan)
+
+| Pemeriksaan | Hasil |
 |---|---|
-| `frontend/components/shared/NotFoundView.tsx` | **baru** — tampilan 404 tunggal |
-| `frontend/app/not-found.tsx` | memakai `NotFoundView` |
-| `frontend/components/shared/AuthGuard.tsx` | prop `onDenied`, mode `not-found`, redirect sesi-habis |
-| `frontend/app/admin/layout.tsx` | `onDenied="not-found"`, metadata noindex |
-| `frontend/app/admin/**/page.tsx` (12 file) | hapus `metadata.title` |
-| `frontend/features/admin/components/AdminTopbar.tsx` | set `document.title` di klien |
-| `frontend/app/robots.ts` | hapus `/admin` dari Disallow |
-| `frontend/tests/AdminAccess.test.tsx` | **baru** — 13 tes |
-| `backend/tests/adminAccess.test.js` | **baru** — 7 tes (matriks 58 endpoint admin) |
+| Frontend `tsc --noEmit` | Lulus, 0 error |
+| Frontend `vitest run` (seluruh suite) | **182/182 lulus** (160 lama + 22 baru), 12 file |
+| Tes Navbar lama (`SearchFilter.test.tsx`) setelah refactor ke hook bersama | 16/16 lulus, tanpa perubahan pada tesnya |
+| `next build` (env dummy lewat variabel shell) | Sukses, `/admin/review` ikut terbangun |
+| Backend `npm test` (tidak diubah, sebagai baseline) | 84/84 lulus |
+| Cek sensitivitas: (1) memilih produk memakai teks bukan `productId`, (2) pembatalan respons usang di hook dimatikan, (3) `preventDefault` mouse-down dihapus | 6 / 1 / 1 tes gagal; dipulihkan -> 22/22 lulus |
 
-## Hasil pengujian
+Skenario yang diminta (`tests/ReviewProductSuggestion.test.tsx`, `ReviewManagementView` asli; service produk & review di-mock dengan "server" palsu yang
+meniru backend: ilike nama, `categoryId`, `pageSize`, `productId` persis, `search` nama/SKU/user): nama produk dengan hasil suggestion (1 request untuk
+4 ketikan); data yang tampil hanya nama/kategori/SKU; 45 produk "Hoodie" (30 tampil, area scroll, info "30 dari 45"); produk kembar dibedakan ID;
+memilih suggestion (field terisi, daftar tertutup, hanya review produk itu, `productId` terkirim tanpa `search`, tidak ada request ganda setelah debounce);
+"Kaos Polos" vs "Kaos Polos Premium"/"Oversize" tidak tercampur; search tanpa memilih (Enter, SKU, nama user) tetap seperti semula; mengubah teks setelah
+memilih; hasil kosong; error API produk; respons usang diabaikan; suggestion mengikuti Filter Kategori; menutup via Esc/klik luar/Tab/Reset Filter/teks
+dikosongkan; keyboard; tap sentuh dan sentuh di luar; kelas responsif; kombinasi dengan filter rating (AND).
 
-**Backend** (`cd backend && npm test`) — **40/40 lulus** (33 lama + 7 baru). Memakai aplikasi Express asli + fake PostgREST/GoTrue.
-Untuk **58 endpoint admin**: tanpa header Authorization -> `401` (semua); token palsu / token kosong / skema `Basic` -> `401` (semua);
-login customer -> `403` (semua); login admin -> lolos (bukan 401/403), dan `GET /users` sebagai admin -> `200`.
-Path `/tidak-ada`, `/admin`, `/admin/tidak-ada` di API tetap `404` JSON standar; endpoint publik (`/categories`, `/banners`,
-`/hero-banners`, `/health`) tidak ikut terkunci.
+**Keterbatasan (jujur):**
+- **Tampilan desktop vs mobile tidak diverifikasi di browser sungguhan** (Chromium Playwright tidak dapat diunduh di lingkungan ini; jsdom tidak punya layout).
+  Yang diuji: interaksi sentuh (tap, sentuh di luar), perilaku fokus, dan kelas responsif (lebar panel = lebar input di mobile, `sm:w-[26rem]` di desktop,
+  tinggi daftar dibatasi). Bahwa daftar benar-benar menggulir secara visual dan tidak terpotong oleh keyboard layar belum dilihat langsung.
+- **Suggestion hanya untuk produk aktif** (`GET /products` publik memfilter `is_active = true`). Review milik produk yang sudah dinonaktifkan tidak
+  punya suggestion; tetap bisa ditemukan lewat pencarian teks nama/SKU. Memperbaikinya butuh perubahan backend (mis. parameter khusus admin) — tidak dilakukan.
+- Suggestion hanya mencocokkan **nama produk**; pencarian SKU/nama pengguna tetap lewat teks tanpa suggestion.
+- Bila produk terpilih dan Filter Kategori kemudian diganti ke kategori lain, hasilnya kosong (AND, sama seperti filter lain); pilihan tidak dilepas otomatis.
+- Product API mengembalikan payload penuh (gambar, varian, rating) per produk; frontend hanya memakai 4 field. Tidak ada endpoint ringan yang tersedia.
+- ESLint tidak dijalankan (proyek tidak punya konfigurasi ESLint).
 
-**Frontend unit** (`cd frontend && npm test`) — **39/39 lulus** (26 lama + 13 baru): belum login & customer -> 404, tanpa redirect,
-tanpa konten/sidebar admin; DOM 404 guard identik dengan `not-found.tsx` asli; teks 404 tidak memuat admin/akses/login;
-skeleton selama cek sesi; admin sah tampil; refresh halaman admin; sesi admin habis -> `/login`; `AuthGuard` default (Profile) tidak berubah;
-404 publik utuh. `npx tsc --noEmit` bersih. `next build` berhasil (32 halaman dihasilkan).
+## Temuan di luar lingkup (TIDAK diubah)
 
-**E2E browser (Chromium, build produksi + mock API) — 46/46 pemeriksaan lulus:**
-- Tanpa login, direct URL ke `/admin` dan 11 subhalaman: URL tetap, h1 404, teks & judul tab identik dengan 404 asli, tidak ada kata
-  admin/login/akses, screenshot **pixel-identik** dengan `/halaman-ngawur`.
-- Login customer, 12 URL yang sama: hasil sama (teks/judul identik; secara visual identik, selisih hanya antialiasing 1 px di tepi kolom pencarian).
-- Login admin, direct URL ke 12 halaman: panel tampil, nama admin tampil, tidak ada 404/redirect; judul tab benar
-  (mis. `Manajemen Produk | NutWear`), juga setelah navigasi klien Dashboard -> Produk.
-- Tombol "Kembali ke Beranda" di 404 hasil guard berfungsi; `/login` publik normal.
-- 404 publik asli (`/halaman-ngawur`, `/admins`, `/produk-ngawur/xyz`) tetap **HTTP 404** dengan tampilan utuh.
-- HTML mentah `/admin`: `<title>` sama dengan 404 asli, ada `meta robots noindex`, tidak ada kata "admin" di luar `<script>`;
-  `robots.txt` tidak menyebut `/admin`.
+1. `productRepository.findAll`: `pageSize` dari query string berupa string; `to = from + pageSize - 1` menjadi penggabungan string untuk `page >= 2`
+   (mis. `50 + "50"`), sehingga rentang `range` terlalu besar. Pemakaian saat ini (halaman 1) tidak terdampak, termasuk fitur ini.
+2. Search bar mobile di Navbar halaman user tidak punya dropdown suggestion (hanya desktop); tidak diubah.
 
-## Batasan yang disengaja / perlu diketahui (jujur)
+---
 
-1. **Status HTTP mentah `/admin` = 200, bukan 404.** Server Next.js tidak mengetahui sesi (token di memori klien, cookie refresh milik domain API),
-   jadi 404 tampil sesudah hidrasi + silent-refresh. Pengguna dan browser melihat 404 yang identik, tetapi `curl /admin` mendapat 200 dengan
-   skeleton. HTTP 404 sungguhan hanya mungkin bila server mengenali sesi (mis. cookie sesi first-party / BFF) — itu mengubah arsitektur auth
-   sehingga **tidak saya lakukan tanpa persetujuan**.
-2. **Selisih waktu:** 404 admin muncul sesudah silent-refresh. Di sandbox: rata-rata ±1,4 dtk (tamu) dan ±1,4 dtk (customer) vs ±0,3–0,6 dtk untuk
-   404 asli (SSR). Angka sandbox kasar; selisih ini murni biaya satu request refresh + hidrasi dan **tidak diperkecil dengan delay buatan**.
-3. **Bundle klien bukan rahasia:** HTML/RSC masih memuat nama chunk/segmen rute (kata "admin" muncul 5× di dalam `<script>`), dan file JS admin
-   dapat diunduh bila URL chunk diketahui. Isinya kode UI, bukan data; **perlindungan nyata ada di backend** (lihat tes 58 endpoint).
-4. Pengunjung yang sudah login sebagai customer melihat navbar versi login pada 404 itu — sama persis dengan yang ia lihat di 404 asli.
-5. `/admin` tidak lagi ada di `robots.txt`; crawler bisa mengambil halamannya, tetapi hasilnya tampilan 404 + `noindex`.
-6. Mock API/Chromium dipakai untuk E2E; Supabase asli tidak dijalankan. Skrip E2E (Python + Playwright) tidak dimasukkan ke ZIP karena bukan
-   bagian infrastruktur tes proyek (hanya tes Vitest dan `node --test` yang dimasukkan).
-7. `next build` memerlukan `NEXT_PUBLIC_SUPABASE_URL` & `NEXT_PUBLIC_SUPABASE_ANON_KEY` (sudah begitu sebelum tahap ini); saat uji dipakai nilai dummy.
-8. Direktori kosong `backend/-p` sudah ada di ZIP 09 (artefak perintah lama) dan dipertahankan apa adanya.
+# CHANGELOG UPDATE 05 — Drag & Drop Urutan Galeri Produk (Card Form `/admin/produk`)
 
-## Isi & pengecualian ZIP (`Nutss_Update_10.zip`)
+Hanya mengerjakan tahap ini. Baseline = hasil Update 04 (`Nutss_Update_04.zip`); ZIP ini = baseline + Update 05.
+Catatan Update 04 dan sebelumnya dipertahankan di bawah.
 
-Dikecualikan: `.git/`, `node_modules/`, `.next/`, `build/`, `*.tsbuildinfo` (cache), file `.env`, dan ZIP lama. Seluruh source code,
-konfigurasi non-rahasia, migrasi, dan perubahan UPDATE sebelumnya dipertahankan. Setelah ekstrak: `npm install` di `frontend/` dan `backend/`,
-lalu buat ulang file `.env` sendiri.
+## PENTING sebelum dipakai: jalankan migrasi SQL baru
+
+`backend/src/database/migrations/20261112_add_product_image_reorder_function.sql` harus dijalankan di Supabase SQL Editor
+(aman diulang; tidak mengubah tabel/data). Tanpa itu, drag & drop tetap tampil tetapi **menyimpan urutan akan gagal**
+(toast error, urutan tetap tertahan di form, tidak ada data rusak).
+
+## Kondisi awal (hasil membaca kode)
+
+- Galeri dikelola `ProductPhotoManager.tsx` (di dalam `ProductForm.tsx`). "Galeri umum" = foto tanpa `warna`;
+  "foto utama per warna" = foto dengan `warna` (1 per warna) dan tidak ikut galeri.
+- Urutan disimpan di kolom `product_images.sort_order`. **Backend belum punya endpoint untuk mengubah urutan** (hanya upload
+  dengan `sortOrder` awal dan hapus). Foto diunggah/dihapus langsung ke API, tidak lewat submit form produk.
+- `package.json` sudah punya `@dnd-kit/core`, `@dnd-kit/sortable`, `@dnd-kit/utilities` (dipakai `SortableDataTable`).
+  **Tidak ada dependency baru.** Pola reorder atomik (fungsi Postgres + RPC) sudah ada untuk banner; dipakai ulang.
+- Aturan cover: Card Produk, Navbar, dan meta halaman detail memakai `images[0]` dari API (diurutkan `sort_order` di
+  `productService.toResponse`). Foto warna diunggah dengan `sort_order` 0, **sama dengan foto galeri pertama** -> saat seri,
+  cover bisa berupa foto warna secara acak (sudah begitu sebelum update ini) dan tidak akan mengikuti urutan galeri hasil drag & drop.
+- Bug kecil terkait: upload galeri memakai `sortOrder = jumlah foto`. Hapus foto di tengah lalu unggah lagi menghasilkan
+  `sort_order` ganda (urutan tersimpan jadi ambigu).
+
+## Yang dikerjakan
+
+**Frontend**
+1. `ProductPhotoManager.tsx` (komponen yang sudah ada): galeri umum kini bisa diurutkan dengan `@dnd-kit` (grid, `rectSortingStrategy`).
+   Handle ⋮⋮ di pojok foto (hanya handle yang men-drag, tombol hapus/pasangan tetap aman). Mouse, sentuh, **dan keyboard**
+   (fokus handle -> Spasi/Enter angkat, panah pindah, Spasi/Enter jatuhkan, Esc batal) + pengumuman screen reader berbahasa Indonesia.
+2. **Kontrol alternatif**: tombol panah kiri/kanan per foto (geser 1 posisi) tanpa perlu drag. Badge "Cover" pada foto pertama.
+3. Urutan visual berubah langsung. Urutan baru disimpan di **state form** (`galleryOrder` di `ProductForm`, berupa daftar id),
+   bukan dengan menulis ulang `sortOrder` di data gambar -> tambah/hapus foto atau data yang dimuat ulang tidak bisa membuat foto ganda/hilang
+   (foto baru otomatis di akhir; id yang sudah dihapus diabaikan).
+4. Urutan dikirim ke backend **saat produk disimpan** ("Simpan Perubahan") dan juga saat klik "Selesai": satu request
+   `PATCH /products/:id/images/reorder`, **hanya bila urutan memang berbeda** dari yang tersimpan (memindah lalu mengembalikan = tanpa request).
+   Tidak ada upload ulang. Bila gagal: toast error, modal tidak ditutup, urutan tetap di form untuk dicoba lagi. Bila produk gagal disimpan,
+   urutan tidak dikirim.
+5. Indikator "Urutan galeri sudah diubah tetapi belum disimpan" + tombol "Batalkan perubahan urutan". Drag & tombol dikunci saat
+   upload/hapus/simpan sedang berjalan.
+6. Upload galeri kini memakai `sortOrder = max + 1` (bukan jumlah foto) agar tidak ada `sort_order` ganda.
+7. `utils/galleryOrder.ts` (baru; fungsi murni), `productService.reorderGalleryImages`.
+
+**Backend**
+8. Migrasi `reorder_product_images(p_product_id, p_ids)` (atomik, satu transaksi, baris dikunci): `sort_order` = posisi array,
+   hanya untuk foto galeri umum produk itu. Menolak daftar kosong/ganda (400), id bukan foto galeri produk ini / daftar tidak lengkap (409).
+   Foto warna, produk lain, `image_url`, dan `image_path` tidak tersentuh. `EXECUTE` hanya untuk `service_role`.
+9. `PATCH /api/v1/products/:id/images/reorder` (admin saja) + validator; mengembalikan seluruh `images` produk.
+   Body: `{ "orderedIds": ["<id foto galeri>", ...] }` — SEMUA foto galeri dalam urutan akhir.
+10. `productService.toResponse`: bila `sort_order` sama, **foto galeri didahulukan dari foto warna** (aturan cover tetap `images[0]`,
+    kini deterministik = foto galeri pertama). `sort_order` yang berbeda tetap menentukan urutan seperti biasa.
+
+Tidak berubah: struktur payload produk (`variants`/`images` tidak dikirim saat simpan produk), validasi form, tambah/hapus foto,
+foto utama per warna, pasangan produk per foto, `VariantManager`, tampilan Card Form di luar area galeri.
+
+## File yang diubah / ditambah
+
+Frontend: `features/admin/components/ProductPhotoManager.tsx` (diubah), `features/admin/components/ProductForm.tsx` (diubah),
+`services/productService.ts` (diubah), `utils/galleryOrder.ts` (baru), `tests/GalleryReorder.test.tsx` (baru).
+Backend: `src/database/migrations/20261112_add_product_image_reorder_function.sql` (baru), `src/repositories/productRepository.js`,
+`src/services/productService.js`, `src/controllers/productController.js`, `src/validators/productValidator.js`, `src/routes/productRoutes.js`
+(diubah), `tests/productImageReorder.test.js` (baru), `tests/integration/productImageReorder.postgres.test.js` (baru),
+`tests/adminAccess.test.js` (endpoint baru masuk daftar audit admin). `CHANGELOG_UPDATE.md` diperbarui.
+
+## Hasil pengujian (benar-benar dijalankan)
+
+| Pemeriksaan | Hasil |
+|---|---|
+| Frontend `tsc --noEmit` | Lulus, 0 error |
+| Frontend `vitest run` (seluruh suite) | **160/160 lulus** (133 lama + 27 baru), 11 file |
+| Backend `npm test` | **84/84 lulus** (termasuk 10 tes baru + audit otorisasi admin untuk endpoint baru) |
+| Tes integrasi SQL pada PostgreSQL 16 sungguhan | **4/4 lulus** |
+| `next build` (env dummy lewat variabel shell) | Sukses, `/admin/produk` ikut terbangun |
+| Cek sensitivitas: simpan-urutan dimatikan / `sortOrder` upload dikembalikan | 9 tes / 1 tes gagal; dipulihkan -> 27/27 lulus |
+
+Skenario yang diminta (`tests/GalleryReorder.test.tsx`, melalui `ProductForm` + `ProductPhotoManager` asli, service di-mock dengan "server" palsu
+yang meniru endpoint): mengubah posisi beberapa foto; awal -> akhir dan akhir -> awal; tambah foto lalu ubah urutan (foto baru `sortOrder` max+1,
+tersimpan lengkap, upload hanya 1x); hapus foto setelah ubah urutan (tidak duplikat/hilang, urutan sisa tersimpan); simpan produk (reorder 1x dengan
+daftar benar, payload produk tanpa `images`); membuka kembali produk (urutan & badge Cover benar); urutan kembali ke semula = tanpa request;
+"Selesai" ikut menyimpan; reorder gagal (modal tetap terbuka, coba lagi berhasil); produk gagal disimpan = urutan tidak dikirim; validasi form gagal =
+tanpa request; **tidak ada `uploadImage`/`removeImage` akibat reorder**; foto warna tidak pernah ikut dikirim; store daftar produk menerima urutan baru.
+Drag keyboard memakai dnd-kit **asli** di jsdom (angkat -> panah -> jatuhkan, dan Escape membatalkan).
+SQL (PG16): reorder valid, daftar kosong/ganda/id foto warna/id produk lain/daftar tidak lengkap ditolak **tanpa mengubah data**, produk lain & foto warna
+tidak berubah, `image_url`/`image_path` utuh, migrasi bisa diulang, role `anon` ditolak.
+
+**Keterbatasan (jujur):**
+- **Drag dengan mouse/sentuhan di browser sungguhan tidak diuji** (Chromium Playwright tidak dapat diunduh di lingkungan ini; jsdom tidak punya layout/pointer
+  nyata). Jalur pointer memakai konfigurasi dnd-kit yang sama dengan `SortableDataTable`, tetapi belum diverifikasi visual di browser. Jalur keyboard dan tombol geser diuji.
+- Tes SQL memakai PostgreSQL 16 dengan tabel minimal (bukan Supabase/PostgREST sungguhan); `schema.sql` di repo tidak memuat kolom `warna`/`image_path`
+  (ditambahkan di luar berkas itu), jadi tabel uji dibuat manual dengan kolom tersebut. Pada uji `service_role` hanya `EXECUTE` yang dibuktikan.
+- Urutan yang belum disimpan **hilang bila modal ditutup dengan X/klik luar** (indikator kuning memperingatkan). Urutan tidak ikut dalam draft otomatis form.
+- ESLint tidak dijalankan (proyek tidak punya konfigurasi ESLint).
+
+## Temuan di luar lingkup (TIDAK diubah)
+
+1. Pencarian cover di tempat lain memakai sort sendiri tanpa tie-break galeri-dulu: `wishlistService`, `reviewService`, `stockService`,
+   `pairedProductToResponse`/`pairedImageProductToResponse` di `productService`, dan SQL `inventory_grouped_by_product`/`order_items_product_snapshot`
+   (`order by sort_order asc limit 1`). Untuk produk yang punya foto warna ber-`sort_order` 0, cover di tempat-tempat itu masih bisa berbeda dari Card Produk.
+2. `database/schema.sql` tertinggal dari kolom yang dipakai kode (`product_images.warna`, `image_path`).
+
+## Isi & pengecualian ZIP (`Nutss_Update_05.zip`)
+
+Dikecualikan: `.git/`, `node_modules/`, `.next/`, `*.tsbuildinfo`, cache, build output, `coverage/`, file `.env*`, dan ZIP lama.
+Setelah ekstrak, jalankan `npm install` di `frontend/` dan `backend/`, buat ulang file `.env` sendiri, lalu jalankan migrasi SQL di atas.
+
+---
+
+# CHANGELOG UPDATE 04 — Search pada Daftar Varian (Card Form `/admin/produk`)
+
+Hanya mengerjakan tahap ini. Baseline = hasil Update 03 (`Nutss_Update_03.zip`); ZIP ini = baseline + Update 04.
+Catatan Update 03 dan sebelumnya dipertahankan di bawah.
+
+## Kondisi awal (hasil membaca kode)
+
+- `/admin/produk` (`app/admin/produk/page.tsx`) hanya merender `ProductManagementView`; form produk ada di
+  `ProductForm.tsx`. Daftar "Varian (Ukuran / Warna / SKU / Stok)" **sudah punya komponen sendiri**:
+  `VariantManager.tsx` (dipakai hanya oleh `ProductForm`). Maka **tidak ada komponen varian baru**; fitur ditambahkan
+  ke komponen tersebut.
+- Seluruh varian produk sudah ada di state `VariantManager` (`variants`, dari `savedProduct.variants`). Tambah/edit/hapus
+  varian langsung memanggil API per varian (`addVariant` / `updateVariant` / `removeVariant`) dan **bukan** bagian dari
+  payload submit produk. Submit produk (`updateProduct`) tidak mengirim `variants`.
+- Akibatnya search cukup berupa filter tampilan di client; tidak butuh perubahan store, service, maupun backend.
+
+## Yang dikerjakan
+
+1. **Kotak search** di atas daftar varian (`VariantManager.tsx`), muncul bila produk punya minimal 1 varian.
+   Placeholder "Cari varian (ukuran, warna, atau SKU)", tombol X untuk menghapus keyword, Enter tidak men-submit form.
+2. **Pencocokan** (`utils/variantSearch.ts`, baru, fungsi murni `filterVariants`): ukuran, warna, dan SKU;
+   case-insensitive; substring. Keyword dipecah per spasi dan semua kata harus cocok (mis. `m white` atau `00 white`
+   menemukan varian yang tepat walau warna memuat spasi).
+3. **Hanya menyaring tampilan**: state `variants` tetap berisi semua varian. Edit/hapus bekerja pada `variants`
+   (berdasarkan `id`), sehingga `onVariantsChange` ke `ProductForm` selalu membawa **seluruh** varian, bukan hasil filter.
+   Keyword terpisah (`variantQuery`), jadi mengubah keyword tidak menyentuh data varian.
+4. **Empty state** saat tidak ada yang cocok ("Tidak ada varian yang cocok dengan "..."" + tombol "Hapus pencarian").
+   Saat keyword aktif tampil penghitung "Menampilkan X dari Y varian".
+5. **Edit yang membuat varian tak lagi cocok keyword**: data tetap tersimpan dan tampil lagi saat keyword diubah/dihapus;
+   toast menjelaskan bahwa varian tidak tampil karena tidak cocok dengan pencarian saat ini.
+6. **Keyword direset otomatis** bila semua varian habis, supaya varian baru (Generator Varian) tidak tersaring keyword lama.
+7. **Tanpa request API baru** saat mengetik (filter murni di client, `useMemo`).
+
+Tidak berubah: validasi ukuran/warna/SKU/stok pada edit, Generator Varian, draft generator, badge status stok,
+dialog konfirmasi hapus, `ProductPhotoManager` (galeri), skema zod `ProductForm`, payload produk, store, service, backend,
+dan tampilan Card Form (hanya satu baris input search ditambahkan dengan gaya yang sama).
+
+## File yang diubah / ditambah
+
+- `frontend/features/admin/components/VariantManager.tsx` — diubah (search, empty state, penghitung, toast edit)
+- `frontend/utils/variantSearch.ts` — baru (`filterVariants`)
+- `frontend/tests/VariantSearch.test.tsx` — baru (20 tes)
+- `CHANGELOG_UPDATE.md` — diperbarui
+
+## Hasil pengujian (benar-benar dijalankan)
+
+| Pemeriksaan | Hasil |
+|---|---|
+| `tsc --noEmit` | Lulus, 0 error |
+| `vitest run` (seluruh suite) | **133/133 lulus** (113 lama + 20 baru), 10 file |
+| `next build` | Sukses (dengan env dummy lewat variabel shell; tanpa env, build gagal di `/forgot-password` karena `supabaseUrl` kosong — itu karena `.env` memang tidak ikut ZIP, bukan karena perubahan ini) |
+| Cek sensitivitas tes: filter dimatikan sementara | 14 dari 20 tes gagal; dipulihkan -> 20/20 lulus |
+
+Cakupan `tests/VariantSearch.test.tsx`: search ukuran; warna; SKU; case berbeda; multi-kata; hasil kosong + "Hapus pencarian";
+tidak ada request API saat mengetik; edit varian hasil search (nilai baru ke API, parent menerima 5 varian); mengubah
+keyword setelah edit; edit yang membuat varian tak cocok; hapus dari hasil search (varian lain utuh); validasi SKU kosong
+tetap menolak; Enter tidak men-submit form induk; tombol X; tanpa varian tidak ada kotak search; dan **submit `ProductForm`**
+setelah search+edit (payload tanpa `variants`, 5 varian tetap ada, tidak ada add/remove).
+
+**Keterbatasan (jujur):**
+- Pengujian memakai jsdom + Testing Library dengan service di-mock; tidak ada uji browser nyata dan backend/Supabase asli
+  tidak dijalankan. `ProductPhotoManager`/`ProductFeatureManager` di-mock pada tes `ProductForm` (tidak terkait fitur ini).
+- ESLint tidak dijalankan: proyek tidak punya file konfigurasi ESLint (sama seperti catatan Update 03).
+- Search mencakup ukuran, warna, SKU sesuai permintaan; **stok tidak ikut dicari** meski tampil di judul daftar.
+
+## Isi & pengecualian ZIP (`Nutss_Update_04.zip`)
+
+Dikecualikan: `.git/`, `node_modules/`, `.next/`, `*.tsbuildinfo`, cache, build output, `coverage/`, file `.env*`, dan ZIP lama.
+Setelah ekstrak, jalankan `npm install` di `frontend/` dan `backend/`, lalu buat ulang file `.env` sendiri.
+
+---
+
+# CHANGELOG UPDATE 03 — Tombol Filter pada Search Bar (Navbar)
+
+Hanya mengerjakan tahap ini. Baseline = hasil Update 02 (`Nutss_Update_02.zip`); ZIP ini = baseline + Update 03.
+Catatan Update 02 dan sebelumnya dipertahankan di bawah.
+
+## Kondisi awal (hasil membaca kode) & penyebab tidak berfungsi
+
+- Search bar ada di `frontend/components/layout/Navbar.tsx` (global, dipasang lewat `MainLayout`). Di desktop, "tombol
+  filter" hanyalah ikon dekoratif `<SlidersHorizontal>` (bukan `<button>`, tanpa handler) -> **itu penyebab tidak berfungsi**.
+  Search bar mobile tidak punya kontrol filter sama sekali. Search hanya mengirim `?search=` ke `/produk`.
+- Backend `GET /products` hanya mendukung `search` (ILIKE `nama_produk`), `categoryId` (satu), `newArrival`, `page`,
+  `pageSize`. Filter kategori (multi), ukuran, dan warna di halaman Produk dijalankan **di client** oleh
+  `useFilteredProducts` atas 100 produk. Maka **tidak ada perubahan backend/API**; logika yang sama dipakai ulang.
+- Filter yang benar-benar ada di halaman Produk: New Arrival, Kategori, Ukuran, Warna. (`hargaMin/hargaMax` ada di state
+  tetapi tidak punya UI di halaman Produk, jadi tidak ditampilkan.) Sort adalah pengurutan, bukan filter, dan tidak dibawa.
+- Bug terkait yang ditemukan: `ProductShopView` memakai `initialSearch` hanya sebagai state awal, sehingga mencari lagi dari
+  Navbar saat sudah di `/produk` meninggalkan keyword lama yang ikut menyaring hasil baru. Ikut diperbaiki (lihat `key` di bawah).
+- Lokasi lain: suggestion dropdown (di Navbar yang sama) hanya mengambil 5 produk tanpa filter.
+
+## Yang dikerjakan
+
+1. **Tombol filter berfungsi** (desktop & mobile): `<button type="button">` dengan badge jumlah filter aktif.
+   Desktop = popover di bawah search bar (tutup via tombol, Escape, atau klik di luar); mobile = `Modal` "Filter Pencarian".
+2. **`SearchFilterPanel`** (baru): memakai ulang `ProductFilterSidebar` yang sama dengan halaman Produk (New Arrival, Kategori,
+   Ukuran, Warna dropdown dari Update 02), dengan data dari API yang sama (`GET /categories`, `GET /products?search&pageSize=100`).
+   Perubahan disimpan sebagai draft, jumlah hasil dihitung langsung dengan `applyProductFilter`, lalu **Terapkan** menuju
+   `/produk?search=...&filter...`. Ada state loading (tombol Terapkan nonaktif), error + "Coba lagi", dan pesan hasil kosong.
+   Reset mengosongkan draft. Keyword tidak diubah panel dan tetap utuh saat panel dibuka/ditutup.
+3. **Skema URL tunggal** (`features/product/utils/filterQuery.ts`, baru):
+   `/produk?search=kaos&kategori=<id>&kategori=<id>&ukuran=M&warna=65+BLUE&newArrival=1` (parameter diulang, bukan dipisah
+   koma). `?kategori=<id>` tunggal dan `?newArrival=1` lama tetap kompatibel.
+4. **Halaman Produk** (`app/(shop)/produk/page.tsx`): membaca filter dari URL dan meneruskannya ke `ProductShopView`
+   (`initialKategoriIds/initialUkuran/initialWarna`). Ke API tetap hanya `search` + `pageSize=100` (parameter sama seperti sebelumnya).
+   `ProductShopView` diberi `key` = keyword + filter URL, sehingga pencarian/filter baru dari Navbar menginisialisasi ulang state
+   (memperbaiki keyword lama yang tertinggal).
+5. **Sinkron dua arah**: `ProductShopView` (prop `syncFiltersToUrl`, hanya di halaman Produk) menulis filter sidebar ke URL dengan
+   `history.replaceState` (tanpa navigasi/fetch ulang) dan mengirim event `nutwear:product-filter-url-change`. Navbar membaca URL
+   saat berada di `/produk` (mount, perubahan halaman, event, back/forward) sehingga keyword di input, badge, dan panel filter
+   selalu mencerminkan halaman. Akibatnya menekan Enter di `/produk` tidak menjatuhkan filter yang sedang aktif.
+6. **Suggestion** mengikuti filter aktif: saat ada filter, Navbar mengambil 100 produk lalu menyaring dengan `applyProductFilter`
+   (aturan identik) dan menampilkan 5 teratas; tanpa filter tetap `pageSize=5` seperti sebelumnya. Error API suggestion kini
+   menampilkan "Gagal memuat hasil pencarian" (sebelumnya salah ditampilkan sebagai "Tidak ada produk ditemukan").
+7. Refactor kecil tanpa mengubah perilaku: `applyProductFilter` (fungsi murni) diekstrak dari `useFilteredProducts`;
+   `deriveAvailableColors` dibagi pakai oleh `ProductShopView` dan panel.
+
+Loading/error halaman hasil `/produk` ditangani `app/loading.tsx` dan `app/error.tsx` yang sudah ada (tidak diubah).
+
+## File yang diubah / ditambah
+
+- Diubah: `frontend/components/layout/Navbar.tsx`, `frontend/app/(shop)/produk/page.tsx`,
+  `frontend/features/product/components/ProductShopView.tsx`, `frontend/features/product/hooks/useFilteredProducts.ts`,
+  `CHANGELOG_UPDATE.md`
+- Baru: `frontend/features/product/components/SearchFilterPanel.tsx`, `frontend/features/product/utils/filterQuery.ts`,
+  `frontend/features/product/utils/availableColors.ts`, `frontend/tests/SearchFilter.test.tsx`,
+  `frontend/tests/ProductFilterUrl.test.tsx`
+- Backend, auth, Supabase, Midtrans: tidak diubah.
+
+## Hasil pengujian (benar-benar dijalankan)
+
+- `tsc --noEmit`: lulus. `next build`: sukses.
+- `vitest run`: 9 file, **113 tes lulus** (85 sebelumnya + 28 baru).
+  - Navbar (`SearchFilter.test.tsx`, 16 tes): pencarian tanpa filter; satu filter; kombinasi kategori+ukuran+warna;
+    hapus filter (uncheck) dan Reset; ubah keyword setelah filter aktif; keyword kosong + filter; hasil kosong; loading;
+    error + Coba lagi; keyword terjaga saat buka/tutup; suggestion dengan/tanpa filter; error suggestion;
+    URL `/produk` -> keyword & badge; event sidebar -> badge; jalur mobile (modal) dan desktop (popover).
+  - URL & halaman (`ProductFilterUrl.test.tsx`, 12 tes): round-trip build/parse, batas nilai, kompatibilitas URL lama,
+    `key` berubah saat URL berubah, filter awal diterapkan, sinkron sidebar -> URL + event, Kategori tidak menulis URL.
+  - Bug yang ditemukan tes dan sudah diperbaiki: panel memuat tanpa keyword bila tombol ditekan <400ms setelah mengetik.
+- **Tidak dapat diverifikasi di lingkungan ini:**
+  - Tampilan/responsivitas visual desktop-mobile di browser sungguhan (jsdom tidak merender CSS; mobile & desktop hanya
+    diuji sebagai dua jalur DOM). Mohon cek manual, terutama posisi popover desktop (`w-[22rem]`, `right-0`) dan modal mobile.
+  - Perilaku `history.replaceState` bersama router Next.js di browser sungguhan (diuji di jsdom, bukan Next runtime penuh).
+  - Pemanggilan backend sungguhan: pada tes, API di-mock dengan perilaku ILIKE + pageSize yang sama seperti backend.
+- ESLint tidak dijalankan: proyek tidak memiliki file konfigurasi ESLint.
+
+---
+
+# CHANGELOG UPDATE 02 — Alignment Daftar Produk & Filter Warna Dropdown (Halaman Produk)
+
+Hanya mengerjakan tahap ini. Baseline = ZIP upload awal (`Nutss__12_.zip`); ZIP ini = baseline + Update 02.
+Catatan update sebelumnya dipertahankan di bawah.
+
+## Kondisi awal (hasil membaca kode)
+
+- `/produk` dan `/kategori/[id]` memakai komponen yang sama, `ProductShopView`, dengan grid
+  `flex flex-wrap justify-center` (baris terakhir yang tidak penuh berada di tengah). `CategoryGrid` (beranda)
+  punya grid sendiri dan tidak melewati komponen ini.
+- Filter warna berupa daftar checkbox panjang (`FilterCheckboxGroup`) di `ProductFilterSidebar`.
+- **Tidak ada kolom/field "color ID" terpisah.** `product_variants.warna` hanya satu string berformat
+  `<kode> <NAMA>` (mis. `00 WHITE`, `65 BLUE`; lihat placeholder `VariantManager`). `ProductColor.code` = string itu.
+  Maka "color ID" yang dicari = kode angka di depan nama (bila ada). Tidak ada ID yang dibuat/dikarang;
+  warna tanpa kode (mis. `Hitam`) hanya bisa dicari lewat nama.
+- Filter warna di `useFilteredProducts` sudah multi-select (OR antar warna, case-insensitive) dan berjalan di client,
+  jadi **tidak ada perubahan backend/API/service/tipe data**.
+
+## Bagian A — Alignment
+
+- `ProductShopView.tsx`: prop baru `itemAlign?: "start" | "center"` (default `"center"`). `"start"` -> `justify-start`.
+  Lebar card (`w-[calc(50%-0.75rem)] sm:w-[calc(25%-1.125rem)]`), gap, kolom responsif, filter, sort, sidebar tidak berubah.
+- `app/(shop)/produk/page.tsx`: memakai `itemAlign="start"`. Kategori Detail dan Beranda tidak diubah.
+- Tanpa CSS global.
+
+## Bagian B — Filter warna
+
+- `features/product/components/ColorFilterDropdown.tsx` (baru): tombol dropdown ("Pilih warna" / "N warna dipilih"),
+  panel berisi kolom search + checkbox bergambar swatch (multi-select), empty state ("Warna "x" tidak ditemukan."),
+  tutup via tombol, Escape, atau klik di luar. Panel mengembang di alur layout (bukan absolute) agar tidak terpotong
+  di Modal filter mobile (`overflow-y-auto`). State terpilih tetap di `filter.warna` milik `ProductShopView`,
+  sehingga pilihan tidak hilang saat dropdown dibuka/ditutup maupun saat search berubah (search hanya menyaring tampilan).
+- `utils/colorFilter.ts` (baru): `parseColorLabel` (pisah kode & nama) dan `matchesColorQuery`
+  (nama mengandung kata kunci, ATAU ID diawali kata kunci, ATAU string lengkap cocok bila kata kunci memuat spasi, mis. "65 blue").
+- `ProductFilterSidebar.tsx`: grup Warna diganti `ColorFilterDropdown`. Filter lain tetap memakai `FilterCheckboxGroup`.
+- `ProductShopView.tsx`: daftar warna tersedia kini di-dedupe tanpa membedakan huruf besar/kecil
+  (konsisten dengan logika filter) dan diurutkan numerik agar stabil.
+
+## File yang diubah / ditambah
+
+- Diubah: `frontend/features/product/components/ProductShopView.tsx`, `ProductFilterSidebar.tsx`,
+  `frontend/app/(shop)/produk/page.tsx`, `CHANGELOG_UPDATE.md`
+- Baru: `frontend/features/product/components/ColorFilterDropdown.tsx`, `frontend/utils/colorFilter.ts`,
+  `frontend/tests/ColorFilter.test.tsx`, `frontend/tests/ProductShopViewAlign.test.tsx`
+
+## Hasil pengujian (benar-benar dijalankan)
+
+- `tsc --noEmit`: lulus tanpa error.
+- `vitest run`: 7 file, **85 tes lulus** (63 lama + 22 baru).
+  - Alignment: 1/2/3/4/5/7/8 produk -> `justify-start`; default tetap `justify-center`; kelas lebar responsif & gap utuh;
+    halaman Produk memakai `start`, Kategori tidak.
+  - Dropdown: buka/tutup (tombol, Escape, klik luar); search nama; search color ID; empty state; multi-select;
+    pilihan bertahan saat search berubah dan saat tutup-buka.
+  - Integrasi: satu warna, beberapa warna, search ID lalu pilih, kombinasi warna + ukuran + kategori + New Arrival, Reset,
+    dedupe warna case-insensitive.
+- `next build`: sukses (semua route terkompilasi).
+- **Tidak dapat diverifikasi di lingkungan ini:** tampilan visual pada desktop/tablet/mobile di browser sungguhan
+  (jsdom tidak merender CSS). Responsivitas hanya diverifikasi lewat pemeriksaan kelas Tailwind yang sama dengan
+  sebelumnya (2 kolom mobile, 4 kolom mulai `sm`); mohon cek manual di browser.
+- ESLint tidak dijalankan: proyek tidak memiliki file konfigurasi ESLint.
 
 ---
 

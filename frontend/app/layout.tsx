@@ -36,8 +36,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="id">
-      <body className="antialiased font-sans">
+    <html lang="id" suppressHydrationWarning>
+      <body className="antialiased font-sans" suppressHydrationWarning>
         <AuthProvider>{children}</AuthProvider>
         <ToastContainer />
       </body>

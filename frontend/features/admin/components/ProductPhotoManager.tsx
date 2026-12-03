@@ -1,19 +1,145 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Trash2 } from "lucide-react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  Announcements,
+  DndContext,
+  DragEndEvent,
+  KeyboardSensor,
+  PointerSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+} from "@dnd-kit/core";
+import { SortableContext, rectSortingStrategy, sortableKeyboardCoordinates, useSortable } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import { ChevronLeft, ChevronRight, GripVertical, RotateCcw, Trash2 } from "lucide-react";
 import { Product, ProductImage } from "@/types/product";
 import { productService } from "@/services/productService";
 import { useToastStore } from "@/stores/toastStore";
 import { getApiErrorMessage } from "@/lib/apiTypes";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { GalleryPairingEditor } from "@/features/admin/components/GalleryPairingEditor";
+import { applyGalleryOrder, isGalleryOrderChanged, moveId } from "@/utils/galleryOrder";
+import { cn } from "@/utils/cn";
 
 interface ProductPhotoManagerProps {
   productId: string;
   variants: Product["variants"];
   initialImages: ProductImage[];
   onImagesChange?: (images: ProductImage[]) => void;
+  /**
+   * Urutan galeri yang sedang diubah admin (daftar id, null = tidak ada perubahan). Dikontrol oleh
+   * form induk supaya urutan ikut tersimpan saat produk disimpan. Kalau tidak diberikan, komponen
+   * menyimpannya sendiri (tanpa persist).
+   */
+  galleryOrder?: string[] | null;
+  onGalleryOrderChange?: (order: string[] | null) => void;
+  /** true selama form sedang menyimpan: drag & tombol urutan dikunci. */
+  reorderDisabled?: boolean;
+}
+
+interface SortableGalleryItemProps {
+  image: ProductImage;
+  index: number;
+  total: number;
+  productId: string;
+  disabled: boolean;
+  deleteDisabled: boolean;
+  onRequestDelete: (image: ProductImage) => void;
+  onMove: (from: number, to: number) => void;
+  onPairCountChange: (imageId: string, count: number) => void;
+}
+
+/** Satu foto galeri yang bisa diurutkan. Hanya handle (⋮⋮) yang men-drag, tombol lain tetap aman diklik. */
+function SortableGalleryItem({
+  image,
+  index,
+  total,
+  productId,
+  disabled,
+  deleteDisabled,
+  onRequestDelete,
+  onMove,
+  onPairCountChange,
+}: SortableGalleryItemProps) {
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({
+    id: image.id,
+    disabled,
+  });
+  const position = index + 1;
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={{ transform: CSS.Transform.toString(transform), transition }}
+      data-gallery-item={image.id}
+      className={cn("space-y-1.5", isDragging && "relative z-10 opacity-90 drop-shadow-lg")}
+    >
+      <div className="group relative aspect-square overflow-hidden rounded-md border border-neutral-200">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={image.imageUrl} alt="Foto galeri" draggable={false} className="h-full w-full object-cover" />
+        <button
+          type="button"
+          ref={setActivatorNodeRef}
+          {...attributes}
+          {...listeners}
+          disabled={disabled}
+          aria-roledescription="item yang dapat diurutkan"
+          aria-label={`Ubah urutan foto galeri posisi ${position} dari ${total}`}
+          style={{ touchAction: "none" }}
+          className={cn(
+            "absolute left-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-white/90 text-neutral-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-neutral-900",
+            disabled ? "cursor-not-allowed opacity-50" : "cursor-grab hover:text-neutral-900 active:cursor-grabbing"
+          )}
+        >
+          <GripVertical className="h-3.5 w-3.5" />
+        </button>
+        <span className="pointer-events-none absolute bottom-1 left-1 rounded bg-neutral-900/80 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+          {index === 0 ? "Cover" : position}
+        </span>
+        <button
+          type="button"
+          onClick={() => onRequestDelete(image)}
+          disabled={deleteDisabled}
+          aria-label="Hapus foto"
+          className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-white/90 text-red-500 opacity-0 transition-opacity focus:opacity-100 group-hover:opacity-100 disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+        </button>
+      </div>
+      {/* Kontrol alternatif (keyboard / tanpa drag): geser satu posisi. */}
+      <div className="flex items-center justify-between gap-1">
+        <button
+          type="button"
+          onClick={() => onMove(index, index - 1)}
+          disabled={disabled || index === 0}
+          aria-label={`Pindahkan foto posisi ${position} ke posisi sebelumnya`}
+          className="rounded-md border border-neutral-200 p-1 text-neutral-600 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          <ChevronLeft className="h-3.5 w-3.5" />
+        </button>
+        <span className="text-[11px] text-neutral-500">
+          {position} / {total}
+        </span>
+        <button
+          type="button"
+          onClick={() => onMove(index, index + 1)}
+          disabled={disabled || index === total - 1}
+          aria-label={`Pindahkan foto posisi ${position} ke posisi berikutnya`}
+          className="rounded-md border border-neutral-200 p-1 text-neutral-600 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          <ChevronRight className="h-3.5 w-3.5" />
+        </button>
+      </div>
+      <GalleryPairingEditor
+        imageId={image.id}
+        currentProductId={productId}
+        initialHasPairs={Boolean(image.hasPairs)}
+        onCountChange={onPairCountChange}
+      />
+    </div>
+  );
 }
 
 /**
@@ -23,12 +149,33 @@ interface ProductPhotoManagerProps {
  *   Upload ulang otomatis MENGGANTI foto lama (bukan menambah baris baru).
  *   Foto ini yang berubah saat user memilih warna di halaman detail produk;
  *   foto warna lain & galeri umum tidak ikut berubah.
+ * - Urutan galeri umum bisa diubah lewat drag & drop (@dnd-kit, mouse/sentuh/keyboard) atau tombol
+ *   geser. Urutan disimpan di state form induk (`galleryOrder`) dan baru dikirim ke backend
+ *   (PATCH /products/:id/images/reorder — hanya sort_order, tanpa upload ulang) saat produk disimpan.
+ *   Foto pertama = cover produk (images[0] di Card Produk). Foto utama per warna tidak ikut diurutkan.
  * - Pasangan Produk per foto (UPDATE 3) — setiap foto (galeri umum maupun foto
  *   utama per warna) bisa diatur pasangan produknya masing-masing lewat
  *   GalleryPairingEditor di bawah foto tsb.
  */
-export function ProductPhotoManager({ productId, variants, initialImages, onImagesChange }: ProductPhotoManagerProps) {
+export function ProductPhotoManager({
+  productId,
+  variants,
+  initialImages,
+  onImagesChange,
+  galleryOrder,
+  onGalleryOrderChange,
+  reorderDisabled = false,
+}: ProductPhotoManagerProps) {
   const [images, setImages] = useState(initialImages);
+  // Dipakai hanya bila form induk tidak mengontrol urutan (galleryOrder === undefined).
+  const [localOrder, setLocalOrder] = useState<string[] | null>(null);
+  const order = galleryOrder !== undefined ? galleryOrder : localOrder;
+  const dndId = useId();
+  const sensors = useSensors(
+    // distance: klik biasa pada handle tidak dianggap drag.
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
+  );
   const [uploadingKey, setUploadingKey] = useState<string | null>(null);
   const uploadAbortRef = useRef<AbortController | null>(null);
 
@@ -61,7 +208,39 @@ export function ProductPhotoManager({ productId, variants, initialImages, onImag
   }, [uploadingKey]);
 
   const uniqueColors = useMemo(() => Array.from(new Set(variants.map((v) => v.warna))), [variants]);
-  const galleryImages = images.filter((img) => !img.warna).sort((a, b) => a.sortOrder - b.sortOrder);
+  const galleryImages = useMemo(() => applyGalleryOrder(images, order), [images, order]);
+  const galleryIds = useMemo(() => galleryImages.map((img) => img.id), [galleryImages]);
+  const isOrderDirty = isGalleryOrderChanged(images, order);
+  const reorderLocked = reorderDisabled || uploadingKey !== null || isDeleting;
+
+  function commitOrder(next: string[]) {
+    // Kembali persis ke urutan tersimpan -> bukan perubahan (tidak ada yang perlu disimpan).
+    const value = isGalleryOrderChanged(images, next) ? next : null;
+    if (galleryOrder === undefined) setLocalOrder(value);
+    onGalleryOrderChange?.(value);
+  }
+
+  function handleMove(from: number, to: number) {
+    if (reorderLocked) return;
+    commitOrder(moveId(galleryIds, from, to));
+  }
+
+  function handleDragEnd({ active, over }: DragEndEvent) {
+    if (reorderLocked || !over || active.id === over.id) return;
+    const from = galleryIds.indexOf(String(active.id));
+    const to = galleryIds.indexOf(String(over.id));
+    if (from === -1 || to === -1) return;
+    commitOrder(moveId(galleryIds, from, to));
+  }
+
+  const positionOf = (id: string | number | undefined) => galleryIds.indexOf(String(id)) + 1;
+  const announcements: Announcements = {
+    onDragStart: ({ active }) => `Foto galeri diangkat dari posisi ${positionOf(active.id)} dari ${galleryIds.length}.`,
+    onDragOver: ({ over }) => (over ? `Foto berada di posisi ${positionOf(over.id)} dari ${galleryIds.length}.` : undefined),
+    onDragEnd: ({ over }) =>
+      over ? `Foto dijatuhkan di posisi ${positionOf(over.id)} dari ${galleryIds.length}.` : "Foto dijatuhkan, urutan tidak berubah.",
+    onDragCancel: () => "Dibatalkan. Foto kembali ke posisi semula.",
+  };
   const colorImage = (warna: string) => images.find((img) => img.warna === warna);
 
   async function handleUploadGallery(file: File | null) {
@@ -70,7 +249,9 @@ export function ProductPhotoManager({ productId, variants, initialImages, onImag
     const abortCtrl = new AbortController();
     uploadAbortRef.current = abortCtrl;
     try {
-      const nextSortOrder = galleryImages.length;
+      // max + 1 (bukan jumlah foto): menghapus foto di tengah lalu mengunggah lagi tidak boleh
+      // menghasilkan sort_order ganda yang membuat urutan tersimpan ambigu.
+      const nextSortOrder = images.reduce((max, img) => (!img.warna ? Math.max(max, img.sortOrder + 1) : max), 0);
       const image = await productService.uploadImage(productId, file, {
         sortOrder: nextSortOrder,
         signal: abortCtrl.signal,
@@ -164,32 +345,68 @@ export function ProductPhotoManager({ productId, variants, initialImages, onImag
         </div>
       )}
       <div>
-        <h4 className="mb-2 text-sm font-semibold text-neutral-800">Galeri Produk</h4>
-        <div className="mb-2 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-          {galleryImages.map((img) => (
-            <div key={img.id} className="space-y-1.5">
-              <div className="group relative aspect-square overflow-hidden rounded-md border border-neutral-200">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={img.imageUrl} alt="Foto galeri" className="h-full w-full object-cover" />
-                <button
-                  type="button"
-                  onClick={() => setImageToDelete(img)}
-                  disabled={isDeleting && imageToDelete?.id === img.id}
-                  aria-label="Hapus foto"
-                  className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-white/90 text-red-500 opacity-0 transition-opacity group-hover:opacity-100 disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-              </div>
-              <GalleryPairingEditor
-                imageId={img.id}
-                currentProductId={productId}
-                initialHasPairs={Boolean(img.hasPairs)}
-                onCountChange={handlePairCountChange}
-              />
+        <h4 className="mb-1 text-sm font-semibold text-neutral-800">Galeri Produk</h4>
+        {galleryImages.length > 1 && (
+          <p className="mb-2 text-xs text-neutral-500">
+            Seret ikon pegangan pada foto atau pakai tombol panah untuk mengubah urutan. Foto pertama menjadi cover
+            produk.
+          </p>
+        )}
+        {isOrderDirty && (
+          <div
+            role="status"
+            data-testid="gallery-order-pending"
+            className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800"
+          >
+            <span>
+              Urutan galeri sudah diubah tetapi <strong>belum disimpan</strong>. Klik &quot;Simpan Perubahan&quot; atau
+              &quot;Selesai&quot; untuk menyimpannya.
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                if (galleryOrder === undefined) setLocalOrder(null);
+                onGalleryOrderChange?.(null);
+              }}
+              disabled={reorderLocked}
+              className="flex items-center gap-1 rounded-md border border-amber-300 bg-white px-2 py-1 font-semibold text-amber-900 disabled:opacity-50"
+            >
+              <RotateCcw className="h-3 w-3" /> Batalkan perubahan urutan
+            </button>
+          </div>
+        )}
+        <DndContext
+          id={dndId}
+          sensors={sensors}
+          collisionDetection={closestCenter}
+          onDragEnd={handleDragEnd}
+          accessibility={{
+            announcements,
+            screenReaderInstructions: {
+              draggable:
+                "Tekan Spasi atau Enter untuk mengangkat foto. Gunakan tombol panah untuk memindahkan, Spasi atau Enter untuk menjatuhkan, Escape untuk membatalkan.",
+            },
+          }}
+        >
+          <SortableContext items={galleryIds} strategy={rectSortingStrategy}>
+            <div className="mb-2 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+              {galleryImages.map((img, index) => (
+                <SortableGalleryItem
+                  key={img.id}
+                  image={img}
+                  index={index}
+                  total={galleryImages.length}
+                  productId={productId}
+                  disabled={reorderLocked}
+                  deleteDisabled={isDeleting && imageToDelete?.id === img.id}
+                  onRequestDelete={setImageToDelete}
+                  onMove={handleMove}
+                  onPairCountChange={handlePairCountChange}
+                />
+              ))}
             </div>
-          ))}
-        </div>
+          </SortableContext>
+        </DndContext>
         <input
           type="file"
           accept="image/*"
