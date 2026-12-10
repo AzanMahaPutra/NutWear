@@ -32,6 +32,12 @@ export function getApiErrorMessage(error: unknown, fallback = "Terjadi kesalahan
   return fallback;
 }
 
+export function getApiErrorCode(error: unknown): string | null {
+  if (!(error instanceof AxiosError)) return null;
+  const code = (error.response?.data as { code?: unknown } | undefined)?.code;
+  return typeof code === "string" ? code : null;
+}
+
 /**
  * UPDATE #1 — Rate limit login. Mengenali HTTP 429 dari backend dan mengambil
  * waktu tunggu (detik) dari header `Retry-After` (fallback: `retryAfterSeconds`

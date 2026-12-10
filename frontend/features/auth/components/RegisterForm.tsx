@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
@@ -10,7 +11,8 @@ import { FormInput } from "@/components/ui/FormInput";
 import { registerSchema, RegisterFormValues } from "@/features/auth/schemas/authSchemas";
 import { ROUTES } from "@/constants/routes";
 import { useToastStore } from "@/stores/toastStore";
-import { authService } from "@/services/authService";
+import { authService, OtpChallenge } from "@/services/authService";
+import { OtpVerificationModal } from "@/features/auth/components/OtpVerificationModal";
 import { getApiErrorMessage } from "@/lib/apiTypes";
 
 /**
@@ -19,6 +21,7 @@ import { getApiErrorMessage } from "@/lib/apiTypes";
 export function RegisterForm() {
   const router = useRouter();
   const showToast = useToastStore((s) => s.showToast);
+  const [pendingChallenge, setPendingChallenge] = useState<OtpChallenge | null>(null);
 
   const {
     register,
@@ -28,9 +31,9 @@ export function RegisterForm() {
 
   async function onSubmit(values: RegisterFormValues) {
     try {
-      await authService.register(values);
-      showToast("Akun berhasil dibuat, silakan masuk");
-      router.push(ROUTES.login);
+      const challenge = await authService.register(values);
+      setPendingChallenge(challenge);
+      showToast(challenge.sent ? "Kode verifikasi telah dikirim ke email Anda" : "Silakan masukkan kode verifikasi yang sudah dikirim");
     } catch (err) {
       showToast(getApiErrorMessage(err, "Registrasi gagal, coba lagi"), "error");
     }
@@ -87,6 +90,19 @@ export function RegisterForm() {
           Masuk
         </Link>
       </p>
+
+      {pendingChallenge && (
+        <OtpVerificationModal
+          open
+          email={pendingChallenge.email}
+          initialChallenge={pendingChallenge}
+          onClose={() => setPendingChallenge(null)}
+          onVerified={() => {
+            setPendingChallenge(null);
+            router.push(ROUTES.login);
+          }}
+        />
+      )}
     </div>
   );
 }

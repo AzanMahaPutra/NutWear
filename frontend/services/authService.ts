@@ -10,6 +10,13 @@ export interface LoginBlockStatus {
   retryAfterSeconds: number;
 }
 
+export interface OtpChallenge {
+  email: string;
+  sent: boolean;
+  expiresInSeconds: number;
+  resendAvailableInSeconds: number;
+}
+
 interface AuthResult {
   user: User;
   accessToken: string;
@@ -23,13 +30,18 @@ interface AuthResult {
  */
 export const authService = {
   async register(payload: { namaLengkap: string; email: string; password: string; noHp: string }) {
-    // Sengaja TIDAK memanggil setAccessToken() di sini. Alur produk saat ini
-    // mengharuskan user login ulang secara eksplisit setelah daftar akun
-    // (lihat RegisterForm: redirect ke /login, bukan ke Beranda). Backend juga
-    // memang tidak mengembalikan session untuk Register lagi sejak migrasi ke
-    // Supabase Auth Admin API (lihat backend authController.js).
-    const { data } = await apiClient.post<ApiResponse<AuthResult>>("/auth/register", payload);
-    return data.data.user;
+    const { data } = await apiClient.post<ApiResponse<OtpChallenge>>("/auth/register", payload);
+    return data.data;
+  },
+
+  async verifyOtp(payload: { email: string; otp: string }) {
+    const { data } = await apiClient.post<ApiResponse<{ email: string }>>("/auth/verify-otp", payload);
+    return data.message;
+  },
+
+  async resendOtp(payload: { email: string }) {
+    const { data } = await apiClient.post<ApiResponse<OtpChallenge>>("/auth/resend-otp", payload);
+    return { message: data.message, challenge: data.data };
   },
 
   async login(payload: { email: string; password: string }) {

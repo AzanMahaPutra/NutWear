@@ -14,7 +14,8 @@ import { ROUTES } from "@/constants/routes";
 import { useToastStore } from "@/stores/toastStore";
 import { useAuthStore } from "@/stores/authStore";
 import { authService } from "@/services/authService";
-import { formatCountdown, formatRetryAfter, getApiErrorMessage, getRateLimitInfo } from "@/lib/apiTypes";
+import { formatCountdown, formatRetryAfter, getApiErrorCode, getApiErrorMessage, getRateLimitInfo } from "@/lib/apiTypes";
+import { OtpVerificationModal } from "@/features/auth/components/OtpVerificationModal";
 import { useLoginRateLimit } from "@/features/auth/hooks/useLoginRateLimit";
 
 /**
@@ -26,6 +27,7 @@ export function LoginForm() {
   const showToast = useToastStore((s) => s.showToast);
   const setUser = useAuthStore((s) => s.setUser);
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
+  const [unverifiedEmail, setUnverifiedEmail] = useState<string | null>(null);
   // UPDATE #1 — Proteksi spam login (UX saja; penegakan limit tetap di backend).
   // `submitLockRef` memblokir submit kedua SECARA SINKRON (double-click / Enter
   // berulang) sebelum React sempat me-render state `isSubmitting` yang baru.
@@ -54,7 +56,10 @@ export function LoginForm() {
       router.push(ROUTES.home);
     } catch (err) {
       const rateLimit = getRateLimitInfo(err);
-      if (rateLimit) {
+      if (getApiErrorCode(err) === "EMAIL_NOT_VERIFIED") {
+        setUnverifiedEmail(values.email.trim().toLowerCase());
+        showToast(getApiErrorMessage(err, "Email Anda belum diverifikasi"), "error");
+      } else if (rateLimit) {
         // HTTP 429 — waktu tunggu berasal dari backend. Kunci tombol + countdown, TANPA auto-retry.
         const seconds = rateLimit.retryAfterSeconds;
         if (seconds) {
@@ -183,6 +188,16 @@ export function LoginForm() {
           Daftar
         </Link>
       </p>
+
+      {unverifiedEmail && (
+        <OtpVerificationModal
+          open
+          email={unverifiedEmail}
+          requestCodeOnOpen
+          onClose={() => setUnverifiedEmail(null)}
+          onVerified={() => setUnverifiedEmail(null)}
+        />
+      )}
     </div>
   );
 }
