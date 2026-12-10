@@ -109,8 +109,9 @@ export function SearchFilterPanel({ keyword, initialFilter, onApply }: SearchFil
         </div>
       ) : (
         <>
-          <div className="max-h-[50vh] overflow-y-auto pr-1">
+          <div className="max-h-[min(65vh,calc(100vh-16rem))] overflow-y-auto pr-2">
             <ProductFilterSidebar
+              className="lg:w-full"
               filter={{
                 ...DEFAULT_FILTER_STATE,
                 kategoriIds: draft.kategoriIds,

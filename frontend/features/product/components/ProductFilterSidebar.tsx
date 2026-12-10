@@ -2,6 +2,7 @@ import { FilterCheckboxGroup } from "@/components/shared/FilterCheckboxGroup";
 import { ColorFilterDropdown } from "@/features/product/components/ColorFilterDropdown";
 import { AVAILABLE_SIZES, ProductFilterState } from "@/features/product/types/filter";
 import { ProductColor, Category } from "@/types/product";
+import { cn } from "@/utils/cn";
 
 interface ProductFilterSidebarProps {
   filter: ProductFilterState;
@@ -12,6 +13,7 @@ interface ProductFilterSidebarProps {
   onToggleWarna: (value: string) => void;
   onToggleNewArrival: () => void;
   onReset: () => void;
+  className?: string;
 }
 
 /**
@@ -27,9 +29,10 @@ export function ProductFilterSidebar({
   onToggleWarna,
   onToggleNewArrival,
   onReset,
+  className,
 }: ProductFilterSidebarProps) {
   return (
-    <aside className="w-full shrink-0 lg:w-64">
+    <aside className={cn("w-full shrink-0 lg:w-64", className)}>
       <div className="mb-4 flex items-center justify-between">
         <h3 className="text-base font-bold text-neutral-900">Filter</h3>
         <button type="button" onClick={onReset} className="text-xs font-medium text-neutral-500 hover:text-neutral-900">
