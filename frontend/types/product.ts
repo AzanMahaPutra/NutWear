@@ -1,6 +1,6 @@
 // Tipe data untuk domain Produk.
 // Field inti (id, kategoriId, namaProduk, slug, harga, hargaPromo, hargaPromoColor,
-// isNewArrival, deskripsi, berat, isActive, images, variants) mengikuti persis skema
+// isNewArrival, deskripsi, isActive, images, variants) mengikuti persis skema
 // tabel products/product_images/product_variants di database - ini yang dikembalikan
 // Product API sungguhan.
 //
@@ -31,6 +31,12 @@ export interface ProductImage {
   imageUrl: string;
   sortOrder: number;
   warna?: string | null;
+  /**
+   * Phase 2 — true = Cover Produk yang dipilih admin. Hanya foto per warna (warna terisi) yang bisa
+   * cover, maksimal satu per produk. Galeri umum tidak pernah cover. Produk lama: false/undefined
+   * (tampilan memakai fallback, lihat utils/productCover.ts).
+   */
+  isCover?: boolean;
   /** UPDATE 3 — true kalau foto ini punya pasangan produk (lihat product_image_pairs). */
   hasPairs?: boolean;
 }
@@ -106,8 +112,8 @@ export interface Product {
    * Detail Produk menampilkan seluruh kategori yang dipilih.
    */
   genders: ProductGender[];
-  deskripsi: string;
-  berat: number;
+  /** Teks lama (legacy); tidak lagi diisi dari form admin, null pada produk baru. */
+  deskripsi: string | null;
   isActive: boolean;
   createdAt: string;
   images: ProductImage[];

@@ -1,4 +1,5 @@
 import type { Product } from "@/types/product";
+import { getCoverUrl } from "@/utils/productCover";
 
 /**
  * Data minimum yang dibutuhkan fitur suggestion produk di Review Admin. Sengaja tidak membawa
@@ -24,7 +25,7 @@ export function toProductSuggestions(
     name: p.namaProduk,
     categoryName: categoryNameById[p.kategoriId] ?? null,
     sku: p.variants?.[0]?.sku ?? null,
-    thumbnail: p.images?.[0]?.imageUrl ?? null,
+    thumbnail: getCoverUrl(p.images),
   }));
 
   // Nama + kategori + SKU yang kembar (mis. dua produk bernama sama tanpa SKU) dibedakan dengan

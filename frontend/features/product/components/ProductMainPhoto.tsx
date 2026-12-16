@@ -3,6 +3,7 @@ import Link from "next/link";
 import { Shirt } from "lucide-react";
 import { ProductImage } from "@/types/product";
 import { ROUTES } from "@/constants/routes";
+import { getMainPhoto } from "@/utils/productCover";
 
 interface ProductMainPhotoProps {
   images: ProductImage[];
@@ -12,21 +13,21 @@ interface ProductMainPhotoProps {
 }
 
 /**
- * Foto utama produk — kalau warna yang dipilih punya foto utama sendiri, foto itu
- * yang ditampilkan. Kalau belum ada foto utama untuk warna tsb, fallback ke foto
- * galeri pertama supaya halaman tetap punya gambar (bukan kosong).
+ * Foto utama produk (Phase 2):
+ *  1. Warna yang dipilih punya foto -> foto warna itu.
+ *  2. Kalau tidak, Cover Produk yang dipilih admin.
+ *  3. Produk lama tanpa cover: fallback deterministik (foto warna terurut, lalu galeri pertama) —
+ *     hanya tampilan, tidak ditulis ke database. Lihat utils/productCover.ts (getMainPhoto).
+ * Foto galeri umum TIDAK pernah otomatis menjadi cover.
  *
- * Dirender sebagai SATU cell di dalam grid 2 kolom milik ProductGallery (bukan lagi
- * blok besar terpisah) supaya ukurannya seragam dengan foto galeri lain dan tidak
- * pecah di resolusi kecil. Selalu menempati cell pertama (kiri atas).
+ * Dirender sebagai SATU cell di dalam grid 2 kolom milik ProductGallery supaya ukurannya seragam
+ * dengan foto galeri lain. Selalu menempati cell pertama (kiri atas).
  *
- * UPDATE 3 — kalau foto ini punya pasangan produk, tampilkan icon kecil di sudut
- * kiri bawah yang membuka halaman "Pasangan Produk" khusus foto tsb.
+ * UPDATE 3 — kalau foto ini punya pasangan produk, tampilkan icon kecil di sudut kiri bawah yang
+ * membuka halaman "Pasangan Produk" khusus foto tsb.
  */
 export function ProductMainPhoto({ images, productName, productSlug, selectedColor }: ProductMainPhotoProps) {
-  const colorPhoto = images.find((img) => img.warna === selectedColor);
-  const fallback = [...images].sort((a, b) => a.sortOrder - b.sortOrder)[0];
-  const activeImage = colorPhoto ?? fallback;
+  const activeImage = getMainPhoto(images, selectedColor);
 
   if (!activeImage) return null;
 

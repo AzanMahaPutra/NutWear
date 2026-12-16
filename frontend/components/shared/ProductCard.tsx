@@ -10,6 +10,7 @@ import { cn } from "@/utils/cn";
 import { enrichProduct } from "@/utils/enrichProduct";
 import { getSizeRangeLabel } from "@/utils/sizeRange";
 import { getGenderLabel, getPrimaryGender, shouldShowUniseksBadge } from "@/utils/gender";
+import { getCoverUrl } from "@/utils/productCover";
 
 interface ProductCardProps {
   product: Product;
@@ -51,7 +52,7 @@ interface ProductCardProps {
  */
 export function ProductCard({ product: rawProduct, className }: ProductCardProps) {
   const product = enrichProduct(rawProduct);
-  const cover = product.images[0]?.imageUrl;
+  const cover = getCoverUrl(product.images) ?? undefined;
   const colors = product.colors ?? [];
   const mainColor = colors[0];
   const sizeRangeLabel = getSizeRangeLabel(product.variants);

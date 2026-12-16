@@ -48,7 +48,7 @@ export function ProductDescription({ product }: ProductDescriptionProps) {
             ))}
           </div>
         ) : (
-          <p>{product.deskripsi}</p>
+          <p>{product.deskripsi?.trim() || EMPTY_SECTION_MESSAGE}</p>
         )}
       </AccordionItem>
       <AccordionItem title="Detail">

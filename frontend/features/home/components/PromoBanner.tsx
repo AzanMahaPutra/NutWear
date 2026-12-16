@@ -4,6 +4,7 @@ import { Banner, HeadingLevel, SizeOption } from "@/services/bannerService";
 import { formatCurrency } from "@/utils/formatCurrency";
 import { formatDate } from "@/utils/formatDate";
 import { getBannerImageStyle, normalizeOverlayOpacity } from "@/utils/bannerImage";
+import { ROUTES } from "@/constants/routes";
 
 const HEADING_TEXT_SIZE: Record<HeadingLevel, string> = {
   h1: "text-3xl sm:text-4xl md:text-5xl lg:text-6xl",
@@ -41,6 +42,7 @@ export type PromoBannerData = Pick<
   | "priceBeforeDiscount"
   | "pricePromo"
   | "limitedOffer"
+  | "ctaEnabled"
   | "cta"
 >;
 
@@ -137,12 +139,14 @@ export function PromoBannerView({ banner }: { banner: PromoBannerData }) {
           </span>
         )}
 
-        <span
-          className={`mt-2 w-fit font-semibold transition-transform hover:scale-105 ${CTA_SIZE_CLASS[cta.size]}`}
-          style={{ backgroundColor: cta.bgColor, color: cta.textColor, borderRadius: cta.radius }}
-        >
-          {cta.text}
-        </span>
+        {banner.ctaEnabled !== false && (
+          <span
+            className={`mt-2 w-fit font-semibold transition-transform hover:scale-105 ${CTA_SIZE_CLASS[cta.size]}`}
+            style={{ backgroundColor: cta.bgColor, color: cta.textColor, borderRadius: cta.radius }}
+          >
+            {cta.text}
+          </span>
+        )}
       </div>
     </div>
   );
@@ -154,5 +158,9 @@ export function PromoBannerView({ banner }: { banner: PromoBannerData }) {
  */
 export function PromoBanner({ banner }: { banner: Banner }) {
   const content = <PromoBannerView banner={banner} />;
-  return banner.cta.link ? <Link href={banner.cta.link}>{content}</Link> : content;
+  // CTA ON: seluruh banner mengarah ke link CTA (perilaku lama). CTA OFF: link CTA tidak dipakai;
+  // banner mengarah ke Produk Tujuan bila dipilih admin.
+  const productHref = banner.targetProduct?.slug ? ROUTES.produkDetail(banner.targetProduct.slug) : null;
+  const href = banner.ctaEnabled !== false ? banner.cta.link : productHref;
+  return href ? <Link href={href}>{content}</Link> : content;
 }

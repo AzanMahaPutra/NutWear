@@ -54,6 +54,8 @@ export interface Banner {
     color: string;
     heading: HeadingLevel;
   } | null;
+  /** Tombol CTA ON/OFF. Tidak ada di data lama = ON. */
+  ctaEnabled?: boolean;
   cta: {
     text: string;
     link: string;
@@ -106,8 +108,9 @@ export interface BannerFormPayload {
   offerColor?: string;
   offerHeading?: HeadingLevel;
 
-  ctaText: string;
-  ctaLink: string;
+  ctaEnabled?: boolean;
+  ctaText?: string;
+  ctaLink?: string;
   ctaBgColor?: string;
   ctaTextColor?: string;
   ctaRadius?: number;

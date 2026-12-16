@@ -2,6 +2,22 @@ import { apiClient } from "@/lib/apiClient";
 import { ApiResponse } from "@/lib/apiTypes";
 import { Product, ProductFeature, ProductImage, ProductVariant } from "@/types/product";
 
+/**
+ * Endpoint upload mengembalikan baris database apa adanya (snake_case); bentuk itu dipetakan ke
+ * ProductImage di sini supaya state admin tidak pernah menyimpan baris mentah (imageUrl/isCover hilang).
+ * Bentuk camelCase juga diterima (mis. bila backend suatu saat menyeragamkan respons).
+ */
+function toProductImage(raw: Record<string, unknown>): ProductImage {
+  return {
+    id: String(raw.id),
+    imageUrl: String(raw.imageUrl ?? raw.image_url ?? ""),
+    sortOrder: Number(raw.sortOrder ?? raw.sort_order ?? 0),
+    warna: (raw.warna as string | null | undefined) ?? null,
+    isCover: Boolean(raw.isCover ?? raw.is_cover ?? false),
+    hasPairs: Boolean(raw.hasPairs ?? false),
+  };
+}
+
 interface GetProductsParams {
   categoryId?: string;
   search?: string;
@@ -94,8 +110,6 @@ export const productService = {
     hargaPromoColor?: string;
     promoMulai?: string | null;
     promoSelesai?: string | null;
-    berat: number;
-    deskripsi: string;
     isNewArrival?: boolean;
     isRecommended?: boolean;
     genders: ("pria" | "wanita" | "uniseks")[];
@@ -114,8 +128,6 @@ export const productService = {
       hargaPromoColor: string | null;
       promoMulai: string | null;
       promoSelesai: string | null;
-      berat: number;
-      deskripsi: string;
       isActive: boolean;
       isNewArrival: boolean;
       isRecommended: boolean;
@@ -158,6 +170,15 @@ export const productService = {
       headers: { "Content-Type": "multipart/form-data" },
       signal: options.signal,
     });
+    return toProductImage(data.data);
+  },
+
+  /**
+   * Phase 2 — jadikan satu foto per warna sebagai Cover Produk (PATCH, atomik di database; cover lama
+   * otomatis tergantikan). Mengembalikan seluruh `images` produk (termasuk isCover) dari server.
+   */
+  async setCoverImage(productId: string, imageId: string) {
+    const { data } = await apiClient.patch<ApiResponse<ProductImage[]>>(`/products/${productId}/images/${imageId}/cover`);
     return data.data;
   },
 

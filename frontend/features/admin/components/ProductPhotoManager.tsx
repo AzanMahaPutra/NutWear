@@ -13,7 +13,7 @@ import {
 } from "@dnd-kit/core";
 import { SortableContext, rectSortingStrategy, sortableKeyboardCoordinates, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { ChevronLeft, ChevronRight, GripVertical, RotateCcw, Trash2 } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, GripVertical, RotateCcw, Trash2 } from "lucide-react";
 import { Product, ProductImage } from "@/types/product";
 import { productService } from "@/services/productService";
 import { useToastStore } from "@/stores/toastStore";
@@ -96,7 +96,7 @@ function SortableGalleryItem({
           <GripVertical className="h-3.5 w-3.5" />
         </button>
         <span className="pointer-events-none absolute bottom-1 left-1 rounded bg-neutral-900/80 px-1.5 py-0.5 text-[10px] font-semibold text-white">
-          {index === 0 ? "Cover" : position}
+          {position}
         </span>
         <button
           type="button"
@@ -143,16 +143,21 @@ function SortableGalleryItem({
 }
 
 /**
- * Manajemen foto produk:
- * - Galeri umum (warna = null) — perilaku lama: upload banyak foto, hapus kapan saja.
- * - Foto utama per warna — 1 foto per warna (diambil dari daftar warna varian).
+ * Manajemen foto produk (Phase 2 — tiga peran foto terpisah):
+ * - Galeri Produk (warna = null) — foto pelengkap: upload banyak foto, hapus, urutkan. TIDAK PERNAH jadi
+ *   cover (tidak ada badge/kontrol cover di sini, urutan pertama bukan cover).
+ * - Foto per Warna — 1 foto per warna (diambil dari daftar warna varian).
  *   Upload ulang otomatis MENGGANTI foto lama (bukan menambah baris baru).
  *   Foto ini yang berubah saat user memilih warna di halaman detail produk;
  *   foto warna lain & galeri umum tidak ikut berubah.
+ * - Cover Produk — dipilih eksplisit admin lewat tombol "Jadikan Cover" pada salah satu Foto per Warna
+ *   (single-select; memilih yang lain menggantikan yang lama). Disimpan lewat
+ *   PATCH /products/:id/images/:imageId/cover (atomik di database); state diperbarui dari respons server,
+ *   bukan optimistis, jadi kalau gagal tampilan tetap konsisten dengan server.
  * - Urutan galeri umum bisa diubah lewat drag & drop (@dnd-kit, mouse/sentuh/keyboard) atau tombol
  *   geser. Urutan disimpan di state form induk (`galleryOrder`) dan baru dikirim ke backend
  *   (PATCH /products/:id/images/reorder — hanya sort_order, tanpa upload ulang) saat produk disimpan.
- *   Foto pertama = cover produk (images[0] di Card Produk). Foto utama per warna tidak ikut diurutkan.
+ *   Foto per warna tidak ikut diurutkan.
  * - Pasangan Produk per foto (UPDATE 3) — setiap foto (galeri umum maupun foto
  *   utama per warna) bisa diatur pasangan produknya masing-masing lewat
  *   GalleryPairingEditor di bawah foto tsb.
@@ -178,6 +183,8 @@ export function ProductPhotoManager({
   );
   const [uploadingKey, setUploadingKey] = useState<string | null>(null);
   const uploadAbortRef = useRef<AbortController | null>(null);
+  // Phase 2 — id foto warna yang sedang dijadikan cover (request berjalan); mengunci tombol cover lain.
+  const [coverPendingId, setCoverPendingId] = useState<string | null>(null);
 
   // Sync state images saat initialImages dari server/parent diperbarui
   useEffect(() => {
@@ -212,6 +219,7 @@ export function ProductPhotoManager({
   const galleryIds = useMemo(() => galleryImages.map((img) => img.id), [galleryImages]);
   const isOrderDirty = isGalleryOrderChanged(images, order);
   const reorderLocked = reorderDisabled || uploadingKey !== null || isDeleting;
+  const coverLocked = coverPendingId !== null || uploadingKey !== null || isDeleting;
 
   function commitOrder(next: string[]) {
     // Kembali persis ke urutan tersimpan -> bukan perubahan (tidak ada yang perlu disimpan).
@@ -242,6 +250,27 @@ export function ProductPhotoManager({
     onDragCancel: () => "Dibatalkan. Foto kembali ke posisi semula.",
   };
   const colorImage = (warna: string) => images.find((img) => img.warna === warna);
+
+  /** Phase 2 — jadikan foto per warna sebagai Cover Produk. State diganti dari respons server (tanpa optimistic update). */
+  async function handleSetCover(image: ProductImage) {
+    if (coverLocked || image.isCover || !image.warna) return;
+    setCoverPendingId(image.id);
+    try {
+      const serverImages = await productService.setCoverImage(productId, image.id);
+      // Respons server = sumber kebenaran (cover lama otomatis tergantikan). hasPairs dibawa dari state
+      // lokal bila server tidak mengirimnya, supaya ikon pasangan tidak hilang.
+      const hadPairs = new Map(images.map((img) => [img.id, img.hasPairs]));
+      const next = serverImages.map((img) => ({ ...img, hasPairs: img.hasPairs ?? hadPairs.get(img.id) ?? false }));
+      setImages(next);
+      onImagesChange?.(next);
+      showToast(`Foto warna ${image.warna} dijadikan cover produk`);
+    } catch (err) {
+      // Tidak ada perubahan state lokal sebelumnya, jadi UI tetap menunjukkan cover yang benar di server.
+      showToast(getApiErrorMessage(err, "Gagal menjadikan foto sebagai cover"), "error");
+    } finally {
+      setCoverPendingId(null);
+    }
+  }
 
   async function handleUploadGallery(file: File | null) {
     if (!file) return;
@@ -282,7 +311,15 @@ export function ProductPhotoManager({
         warna,
         signal: abortCtrl.signal,
       });
-      const next = [...images.filter((img) => img.warna !== warna), image];
+      // Upload ulang menimpa foto lama pada baris yang sama di server (id, isCover, pasangan tetap) —
+      // jadi status cover & ikon pasangan dibawa dari foto yang diganti.
+      const previous = images.find((img) => img.warna === warna);
+      const merged: ProductImage = {
+        ...image,
+        isCover: image.isCover || Boolean(previous?.isCover),
+        hasPairs: image.hasPairs || Boolean(previous?.hasPairs),
+      };
+      const next = [...images.filter((img) => img.warna !== warna), merged];
       setImages(next);
       onImagesChange?.(next);
       showToast(`Foto utama warna ${warna} berhasil disimpan`);
@@ -306,7 +343,12 @@ export function ProductPhotoManager({
       const next = images.filter((img) => img.id !== imageToDelete.id);
       setImages(next);
       onImagesChange?.(next);
-      showToast("Foto berhasil dihapus");
+      // Flag cover ada di baris foto itu sendiri, jadi ikut hilang — tidak ada metadata cover yang tertinggal.
+      showToast(
+        imageToDelete.isCover
+          ? "Foto cover dihapus. Pilih cover baru dari Foto per Warna (sementara tampilan memakai foto pengganti otomatis)."
+          : "Foto berhasil dihapus"
+      );
       setImageToDelete(null);
     } catch (err: any) {
       const message = getApiErrorMessage(err, "Gagal menghapus foto");
@@ -348,8 +390,8 @@ export function ProductPhotoManager({
         <h4 className="mb-1 text-sm font-semibold text-neutral-800">Galeri Produk</h4>
         {galleryImages.length > 1 && (
           <p className="mb-2 text-xs text-neutral-500">
-            Seret ikon pegangan pada foto atau pakai tombol panah untuk mengubah urutan. Foto pertama menjadi cover
-            produk.
+            Seret ikon pegangan pada foto atau pakai tombol panah untuk mengubah urutan. Galeri hanya foto pelengkap
+            dan tidak menjadi cover produk.
           </p>
         )}
         {isOrderDirty && (
@@ -421,9 +463,11 @@ export function ProductPhotoManager({
 
       {uniqueColors.length > 0 && (
         <div>
-          <h4 className="mb-2 text-sm font-semibold text-neutral-800">Foto Utama per Warna</h4>
+          <h4 className="mb-2 text-sm font-semibold text-neutral-800">Foto per Warna</h4>
           <p className="mb-2 text-xs text-neutral-500">
-            Foto ini yang berubah saat user memilih warna di halaman detail produk.
+            Foto ini yang berubah saat user memilih warna di halaman detail produk. Pilih satu foto sebagai{" "}
+            <strong>Cover Produk</strong> (tampil di kartu produk &amp; foto utama awal). Foto galeri tidak bisa dijadikan
+            cover.
           </p>
           <div className="space-y-2">
             {uniqueColors.map((warna) => {
@@ -454,6 +498,25 @@ export function ProductPhotoManager({
                         <p className="mt-1 text-xs text-amber-600 font-medium">Sedang mengunggah foto warna {warna} ke server...</p>
                       )}
                     </div>
+                    {existing &&
+                      (existing.isCover ? (
+                        <span
+                          data-testid={`cover-badge-${existing.id}`}
+                          className="inline-flex shrink-0 items-center gap-1 rounded-full bg-neutral-900 px-2.5 py-1 text-[11px] font-semibold text-white"
+                        >
+                          <Check className="h-3 w-3" /> Cover Produk
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => handleSetCover(existing)}
+                          disabled={coverLocked}
+                          aria-label={`Jadikan foto warna ${warna} sebagai cover produk`}
+                          className="shrink-0 rounded-full border border-neutral-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-neutral-800 hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          {coverPendingId === existing.id ? "Menyimpan..." : "Jadikan Cover"}
+                        </button>
+                      ))}
                     {existing && (
                       <button
                         type="button"

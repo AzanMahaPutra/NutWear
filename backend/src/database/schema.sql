@@ -19,8 +19,20 @@ create table if not exists users (
   banned_reason text,
   banned_at timestamp,
   banned_by uuid references users(id),
+  is_verified boolean not null default true,
   created_at timestamp not null default now(),
   updated_at timestamp not null default now()
+);
+
+-- 1b. email_verification_otps (lihat migrations/20261210_add_email_verification_otp.sql)
+create table if not exists email_verification_otps (
+  email varchar(100) primary key,
+  user_id uuid not null references users(id) on delete cascade,
+  code_hash text not null,
+  expires_at timestamptz not null,
+  last_sent_at timestamptz not null default now(),
+  attempts integer not null default 0,
+  created_at timestamptz not null default now()
 );
 
 -- 2. user_addresses
@@ -60,7 +72,6 @@ create table if not exists products (
   -- section "Produk Rekomendasi" di Beranda hanya menampilkan produk dengan nilai true.
   is_recommended boolean not null default false,
   deskripsi text,
-  berat integer not null default 0,
   is_active boolean not null default true,
   created_at timestamp not null default now(),
   updated_at timestamp not null default now()
@@ -73,6 +84,20 @@ create table if not exists product_images (
   image_url text not null,
   sort_order integer not null default 0
 );
+-- Kolom di bawah ditambahkan lewat migrations (image_path/warna: upload & foto per warna;
+-- is_cover: Phase 2, lihat migrations/20261216_add_product_cover_image.sql yang juga memuat
+-- fungsi set_product_cover_image). Dicatat di sini supaya schema.sql mencerminkan struktur aktual.
+alter table product_images add column if not exists image_path text;
+alter table product_images add column if not exists warna varchar(50);
+alter table product_images add column if not exists is_cover boolean not null default false;
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'product_images_cover_requires_color') then
+    alter table product_images add constraint product_images_cover_requires_color
+      check (is_cover = false or (warna is not null and btrim(warna) <> ''));
+  end if;
+end $$;
+create unique index if not exists idx_product_images_single_cover on product_images (product_id) where is_cover = true;
 
 -- 6. product_variants
 create table if not exists product_variants (
@@ -175,6 +200,8 @@ create table if not exists banners (
   link text,
   is_active boolean not null default true
 );
+-- Phase 4: toggle tombol CTA, lihat migrations/20261218_add_banner_cta_enabled.sql.
+alter table banners add column if not exists cta_enabled boolean not null default true;
 
 -- 13b. hero_banners (UPDATE 2 — dipisah dari banners, lihat migrations/20260714_create_hero_banners.sql)
 create table if not exists hero_banners (

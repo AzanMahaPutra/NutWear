@@ -49,7 +49,7 @@ const SIZE_LABEL: Record<(typeof SIZES)[number], string> = {
   large: "Large",
 };
 
-const bannerSchema = z.object({
+const bannerFieldsSchema = z.object({
   brandName: z.string().optional(),
   brandLogoSize: z.enum(SIZES).optional(),
 
@@ -87,11 +87,9 @@ const bannerSchema = z.object({
   offerColor: z.string().optional(),
   offerHeading: z.enum(HEADINGS).optional(),
 
-  ctaText: z.string().min(1, "Teks tombol wajib diisi"),
-  ctaLink: z.string().min(1, "Link tombol wajib diisi"),
   ctaBgColor: z.string().optional(),
   ctaTextColor: z.string().optional(),
-  ctaRadius: z.coerce.number().min(0).optional(),
+  ctaRadius: z.coerce.number().optional(),
   ctaSize: z.enum(SIZES).optional(),
 
   isActive: z.boolean().optional(),
@@ -106,6 +104,27 @@ const bannerSchema = z.object({
   /** Produk tujuan saat banner diklik user di Hero Banner Beranda. Kosong = tidak ada aksi klik. */
   productId: z.string().optional(),
 });
+
+/**
+ * Aturan CTA dipisah lalu di-intersection supaya errornya tampil bersamaan dengan error field lain
+ * (superRefine pada satu objek baru berjalan setelah semua field lain valid).
+ */
+const ctaSchema = z
+  .object({
+    ctaEnabled: z.boolean(),
+    ctaText: z.string().optional(),
+    ctaLink: z.string().optional(),
+    ctaRadius: z.coerce.number().optional(),
+  })
+  .superRefine((v, ctx) => {
+    if (!v.ctaEnabled) return;
+    const fail = (path: string, message: string) => ctx.addIssue({ code: z.ZodIssueCode.custom, path: [path], message });
+    if (!v.ctaText?.trim()) fail("ctaText", "Teks tombol wajib diisi");
+    if (!v.ctaLink?.trim()) fail("ctaLink", "Link tombol wajib diisi");
+    if ((v.ctaRadius ?? 0) < 0) fail("ctaRadius", "Radius tidak boleh negatif");
+  });
+
+const bannerSchema = z.intersection(bannerFieldsSchema, ctaSchema);
 
 type BannerFormValues = z.infer<typeof bannerSchema>;
 
@@ -140,6 +159,7 @@ function defaultsFrom(initialData?: Banner): Partial<BannerFormValues> {
       pricePromoHeading: "h3",
       offerColor: "#dc2626",
       offerHeading: "h6",
+      ctaEnabled: true,
       ctaText: "Belanja Sekarang",
       ctaBgColor: "#111111",
       ctaTextColor: "#ffffff",
@@ -195,8 +215,9 @@ function defaultsFrom(initialData?: Banner): Partial<BannerFormValues> {
     offerEndDate: initialData.limitedOffer?.endDate ?? "",
     offerColor: initialData.limitedOffer?.color ?? "#dc2626",
     offerHeading: initialData.limitedOffer?.heading ?? "h6",
-    ctaText: initialData.cta.text,
-    ctaLink: initialData.cta.link,
+    ctaEnabled: initialData.ctaEnabled !== false,
+    ctaText: initialData.cta.text ?? "",
+    ctaLink: initialData.cta.link ?? "",
     ctaBgColor: initialData.cta.bgColor,
     ctaTextColor: initialData.cta.textColor,
     ctaRadius: initialData.cta.radius,
@@ -269,6 +290,7 @@ function buildPreviewBanner(
             heading: v.offerHeading ?? "h6",
           }
         : null,
+    ctaEnabled: v.ctaEnabled !== false,
     cta: {
       text: v.ctaText || "Belanja Sekarang",
       link: "", // di preview tidak perlu bisa diklik
@@ -601,6 +623,10 @@ export function BannerForm({ initialData, onSuccess }: { initialData?: Banner; o
         brandLogo,
         removeBrandLogo,
       };
+      // CTA OFF: radius yang tidak valid jangan sampai ditolak backend (field-nya terkunci).
+      if (!values.ctaEnabled && !(Number.isInteger(values.ctaRadius) && Number(values.ctaRadius) >= 0)) {
+        delete payload.ctaRadius;
+      }
 
       if (initialData) {
         await updateBanner(initialData.id, payload);
@@ -649,172 +675,6 @@ export function BannerForm({ initialData, onSuccess }: { initialData?: Banner; o
           onDiscard={discardDraft}
           hasRestoredFiles={Boolean(restoredFiles?.backgroundImage || restoredFiles?.brandLogo || backgroundImage || brandLogo)}
         />
-        <Section title="Brand">
-        <FormInput label="Nama Brand" placeholder="Opsional" {...register("brandName")} />
-        <ImagePicker
-          label="Logo Brand"
-          previewUrl={logoPreview}
-          onPick={handlePickBrandLogo}
-          onRemove={handleRemoveBrandLogo}
-        />
-        <SelectField label="Ukuran Logo" register={register("brandLogoSize")} options={SIZES} labels={SIZE_LABEL} />
-      </Section>
-
-      <Section title="Judul Banner">
-        <FormInput label="Teks" placeholder="Judul banner" {...register("titleText")} error={errors.titleText?.message} />
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <ColorField label="Warna Teks" register={register("titleColor")} />
-          <SelectField label="Ukuran" register={register("titleHeading")} options={HEADINGS} labels={HEADING_LABEL} />
-          <SelectField label="Ketebalan" register={register("titleWeight")} options={WEIGHTS} labels={WEIGHT_LABEL} />
-        </div>
-
-        <div className="space-y-2 pt-2 border-t border-neutral-100">
-          <SliderField
-            label="Lebar Maksimal Teks Banner (Desktop)"
-            valueLabel={`${watched.titleMaxWidth ?? 480}px`}
-            register={register("titleMaxWidth")}
-            min={300}
-            max={1200}
-            step={10}
-          />
-          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-            <span className="text-[11px] text-neutral-500 font-medium">Preset:</span>
-            {[
-              { label: "Ramping (420px)", val: 420 },
-              { label: "Standar (480px)", val: 480 },
-              { label: "Sedang (600px)", val: 600 },
-              { label: "Lebar (760px)", val: 760 },
-              { label: "Sangat Lebar (960px)", val: 960 },
-            ].map((preset) => (
-              <button
-                key={preset.val}
-                type="button"
-                onClick={() => setValue("titleMaxWidth", preset.val, { shouldDirty: true, shouldTouch: true })}
-                className={cn(
-                  "rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors",
-                  Number(watched.titleMaxWidth ?? 480) === preset.val
-                    ? "border-neutral-900 bg-neutral-900 text-white"
-                    : "border-neutral-200 bg-neutral-50 text-neutral-700 hover:bg-neutral-100"
-                )}
-              >
-                {preset.label}
-              </button>
-            ))}
-          </div>
-          <p className="text-[11px] text-neutral-400">
-            Mengatur batas lebar maksimal kotak teks judul banner di layar desktop. Di layar HP/mobile otomatis menyesuaikan 100% lebar layar agar responsif dan tidak terpotong.
-          </p>
-        </div>
-      </Section>
-
-      <Section title="Sub Judul">
-        <FormInput label="Teks" placeholder="Opsional" {...register("subtitleText")} />
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <ColorField label="Warna Teks" register={register("subtitleColor")} />
-          <SelectField label="Ukuran" register={register("subtitleHeading")} options={HEADINGS} labels={HEADING_LABEL} />
-          <SelectField label="Ketebalan" register={register("subtitleWeight")} options={WEIGHTS} labels={WEIGHT_LABEL} />
-        </div>
-      </Section>
-
-      <Section title="Harga Normal">
-        <FormInput
-          label="Harga"
-          type="number"
-          placeholder="0"
-          {...register("priceNormal")}
-          error={errors.priceNormal?.message}
-        />
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <ColorField label="Warna Teks" register={register("priceNormalColor")} />
-          <SelectField label="Ukuran" register={register("priceNormalHeading")} options={HEADINGS} labels={HEADING_LABEL} />
-        </div>
-      </Section>
-
-      <Section title="Harga Sebelum Diskon (Opsional)">
-        <FormInput
-          label="Harga"
-          type="number"
-          placeholder="Kosongkan jika tidak ada"
-          {...register("priceBeforeDiscount", { onChange: syncBeforeDiscountColor })}
-        />
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <ColorField label="Warna Teks" register={register("priceBeforeDiscountColor")} />
-          <SelectField
-            label="Ukuran"
-            register={register("priceBeforeDiscountHeading")}
-            options={HEADINGS}
-            labels={HEADING_LABEL}
-          />
-        </div>
-        <p className="text-xs text-neutral-500">
-          Jika diisi, frontend menampilkan harga ini dengan efek strikethrough dan warna teks harga otomatis diset ke merah (#dc2626).
-        </p>
-      </Section>
-
-      <Section title="Harga Promo (Opsional)">
-        <FormInput
-          label="Harga"
-          type="number"
-          placeholder="Kosongkan jika tidak ada promo"
-          {...register("pricePromo", { onChange: syncPromoPriceColor })}
-          error={errors.pricePromo?.message}
-        />
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <ColorField label="Warna Teks" register={register("pricePromoColor")} />
-          <SelectField label="Ukuran" register={register("pricePromoHeading")} options={HEADINGS} labels={HEADING_LABEL} />
-        </div>
-        <p className="text-xs text-neutral-500">
-          Jika dikosongkan, banner akan menampilkan Harga Normal sebagai harga jual (tidak ada promo).
-        </p>
-      </Section>
-
-      <Section title="Limited Offer (Opsional)">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <FormInput label="Mulai" type="date" {...register("offerStartDate")} />
-          <FormInput label="Berakhir" type="date" {...register("offerEndDate")} />
-        </div>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <ColorField label="Warna Teks" register={register("offerColor")} />
-          <SelectField label="Ukuran" register={register("offerHeading")} options={HEADINGS} labels={HEADING_LABEL} />
-        </div>
-      </Section>
-
-      <Section title="Tombol CTA">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <FormInput label="Teks" placeholder="Belanja Sekarang" {...register("ctaText")} error={errors.ctaText?.message} />
-          <FormInput label="Link" placeholder="/produk" {...register("ctaLink")} error={errors.ctaLink?.message} />
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <ColorField label="Warna Background" register={register("ctaBgColor")} />
-          <ColorField label="Warna Teks" register={register("ctaTextColor")} />
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <FormInput label="Radius" type="number" placeholder="9999" {...register("ctaRadius")} />
-          <SelectField label="Ukuran" register={register("ctaSize")} options={SIZES} labels={SIZE_LABEL} />
-        </div>
-      </Section>
-
-      <Section title="Tujuan Banner (Opsional)">
-        <div className="w-full">
-          <label className="mb-1 block text-xs font-semibold text-neutral-600">Produk Tujuan</label>
-          <select
-            {...register("productId")}
-            className="w-full rounded-lg border border-neutral-200 bg-white px-3 py-2 text-sm text-neutral-900"
-          >
-            <option value="">Tidak ada (banner tidak bisa diklik)</option>
-            {products.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.namaProduk}
-                {p.variants?.[0]?.sku ? ` — SKU: ${p.variants[0].sku}` : ""}
-              </option>
-            ))}
-          </select>
-          <p className="mt-1 text-xs text-neutral-500">
-            Saat user menekan banner ini di Beranda, mereka akan diarahkan ke halaman detail produk yang dipilih.
-          </p>
-        </div>
-      </Section>
-
       <Section title="Background Banner">
         <ImagePicker
           label="Gambar Latar"
@@ -1036,6 +896,183 @@ export function BannerForm({ initialData, onSuccess }: { initialData?: Banner; o
         >
           <RotateCcw className="h-3 w-3" /> Reset ke default
         </button>
+      </Section>
+
+        <Section title="Brand">
+        <FormInput label="Nama Brand" placeholder="Opsional" {...register("brandName")} />
+        <ImagePicker
+          label="Logo Brand"
+          previewUrl={logoPreview}
+          onPick={handlePickBrandLogo}
+          onRemove={handleRemoveBrandLogo}
+        />
+        <SelectField label="Ukuran Logo" register={register("brandLogoSize")} options={SIZES} labels={SIZE_LABEL} />
+      </Section>
+
+      <Section title="Judul Banner">
+        <FormInput label="Teks" placeholder="Judul banner" {...register("titleText")} error={errors.titleText?.message} />
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <ColorField label="Warna Teks" register={register("titleColor")} />
+          <SelectField label="Ukuran" register={register("titleHeading")} options={HEADINGS} labels={HEADING_LABEL} />
+          <SelectField label="Ketebalan" register={register("titleWeight")} options={WEIGHTS} labels={WEIGHT_LABEL} />
+        </div>
+
+        <div className="space-y-2 pt-2 border-t border-neutral-100">
+          <SliderField
+            label="Lebar Maksimal Teks Banner (Desktop)"
+            valueLabel={`${watched.titleMaxWidth ?? 480}px`}
+            register={register("titleMaxWidth")}
+            min={300}
+            max={1200}
+            step={10}
+          />
+          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+            <span className="text-[11px] text-neutral-500 font-medium">Preset:</span>
+            {[
+              { label: "Ramping (420px)", val: 420 },
+              { label: "Standar (480px)", val: 480 },
+              { label: "Sedang (600px)", val: 600 },
+              { label: "Lebar (760px)", val: 760 },
+              { label: "Sangat Lebar (960px)", val: 960 },
+            ].map((preset) => (
+              <button
+                key={preset.val}
+                type="button"
+                onClick={() => setValue("titleMaxWidth", preset.val, { shouldDirty: true, shouldTouch: true })}
+                className={cn(
+                  "rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors",
+                  Number(watched.titleMaxWidth ?? 480) === preset.val
+                    ? "border-neutral-900 bg-neutral-900 text-white"
+                    : "border-neutral-200 bg-neutral-50 text-neutral-700 hover:bg-neutral-100"
+                )}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+          <p className="text-[11px] text-neutral-400">
+            Mengatur batas lebar maksimal kotak teks judul banner di layar desktop. Di layar HP/mobile otomatis menyesuaikan 100% lebar layar agar responsif dan tidak terpotong.
+          </p>
+        </div>
+      </Section>
+
+      <Section title="Sub Judul">
+        <FormInput label="Teks" placeholder="Opsional" {...register("subtitleText")} />
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <ColorField label="Warna Teks" register={register("subtitleColor")} />
+          <SelectField label="Ukuran" register={register("subtitleHeading")} options={HEADINGS} labels={HEADING_LABEL} />
+          <SelectField label="Ketebalan" register={register("subtitleWeight")} options={WEIGHTS} labels={WEIGHT_LABEL} />
+        </div>
+      </Section>
+
+      <Section title="Harga Normal">
+        <FormInput
+          label="Harga"
+          type="number"
+          placeholder="0"
+          {...register("priceNormal")}
+          error={errors.priceNormal?.message}
+        />
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <ColorField label="Warna Teks" register={register("priceNormalColor")} />
+          <SelectField label="Ukuran" register={register("priceNormalHeading")} options={HEADINGS} labels={HEADING_LABEL} />
+        </div>
+      </Section>
+
+      <Section title="Harga Sebelum Diskon (Opsional)">
+        <FormInput
+          label="Harga"
+          type="number"
+          placeholder="Kosongkan jika tidak ada"
+          {...register("priceBeforeDiscount", { onChange: syncBeforeDiscountColor })}
+        />
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <ColorField label="Warna Teks" register={register("priceBeforeDiscountColor")} />
+          <SelectField
+            label="Ukuran"
+            register={register("priceBeforeDiscountHeading")}
+            options={HEADINGS}
+            labels={HEADING_LABEL}
+          />
+        </div>
+        <p className="text-xs text-neutral-500">
+          Jika diisi, frontend menampilkan harga ini dengan efek strikethrough dan warna teks harga otomatis diset ke merah (#dc2626).
+        </p>
+      </Section>
+
+      <Section title="Harga Promo (Opsional)">
+        <FormInput
+          label="Harga"
+          type="number"
+          placeholder="Kosongkan jika tidak ada promo"
+          {...register("pricePromo", { onChange: syncPromoPriceColor })}
+          error={errors.pricePromo?.message}
+        />
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <ColorField label="Warna Teks" register={register("pricePromoColor")} />
+          <SelectField label="Ukuran" register={register("pricePromoHeading")} options={HEADINGS} labels={HEADING_LABEL} />
+        </div>
+        <p className="text-xs text-neutral-500">
+          Jika dikosongkan, banner akan menampilkan Harga Normal sebagai harga jual (tidak ada promo).
+        </p>
+      </Section>
+
+      <Section title="Limited Offer (Opsional)">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <FormInput label="Mulai" type="date" {...register("offerStartDate")} />
+          <FormInput label="Berakhir" type="date" {...register("offerEndDate")} />
+        </div>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <ColorField label="Warna Teks" register={register("offerColor")} />
+          <SelectField label="Ukuran" register={register("offerHeading")} options={HEADINGS} labels={HEADING_LABEL} />
+        </div>
+      </Section>
+
+      <Section title="Tombol CTA">
+        <label className="flex w-fit cursor-pointer items-center gap-2.5 text-sm font-medium text-neutral-800">
+          <input type="checkbox" role="switch" aria-label="Tombol CTA" {...register("ctaEnabled")} className="peer sr-only" />
+          <span
+            aria-hidden="true"
+            className="relative h-6 w-11 rounded-full bg-neutral-300 transition-colors after:absolute after:left-0.5 after:top-0.5 after:h-5 after:w-5 after:rounded-full after:bg-white after:transition-transform peer-checked:bg-neutral-900 peer-checked:after:translate-x-5 peer-focus-visible:ring-2 peer-focus-visible:ring-neutral-400"
+          />
+          {watched.ctaEnabled ? "ON" : "OFF"}
+        </label>
+        {/* fieldset (bukan disabled per input) supaya nilai teks/link/gaya tetap tersimpan di form. */}
+        <fieldset disabled={!watched.ctaEnabled} className="space-y-3 disabled:opacity-50">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <FormInput label="Teks" placeholder="Belanja Sekarang" {...register("ctaText")} error={errors.ctaText?.message} />
+          <FormInput label="Link" placeholder="/produk" {...register("ctaLink")} error={errors.ctaLink?.message} />
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <ColorField label="Warna Background" register={register("ctaBgColor")} />
+          <ColorField label="Warna Teks" register={register("ctaTextColor")} />
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <FormInput label="Radius" type="number" placeholder="9999" {...register("ctaRadius")} error={errors.ctaRadius?.message} />
+          <SelectField label="Ukuran" register={register("ctaSize")} options={SIZES} labels={SIZE_LABEL} />
+        </div>
+        </fieldset>
+      </Section>
+
+      <Section title="Tujuan Banner (Opsional)">
+        <div className="w-full">
+          <label className="mb-1 block text-xs font-semibold text-neutral-600">Produk Tujuan</label>
+          <select
+            {...register("productId")}
+            className="w-full rounded-lg border border-neutral-200 bg-white px-3 py-2 text-sm text-neutral-900"
+          >
+            <option value="">Tidak ada (banner tidak bisa diklik)</option>
+            {products.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.namaProduk}
+                {p.variants?.[0]?.sku ? ` — SKU: ${p.variants[0].sku}` : ""}
+              </option>
+            ))}
+          </select>
+          <p className="mt-1 text-xs text-neutral-500">
+            Dipakai saat Tombol CTA OFF: menekan banner membuka halaman produk ini. Saat CTA ON, banner membuka link CTA.
+          </p>
+        </div>
       </Section>
 
       <label className="flex items-center gap-2 text-sm font-medium text-neutral-800">

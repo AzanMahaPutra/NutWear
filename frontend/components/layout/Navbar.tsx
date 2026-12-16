@@ -30,6 +30,7 @@ import {
 } from "@/features/product/utils/filterQuery";
 import { formatCurrency } from "@/utils/formatCurrency";
 import { Product } from "@/types/product";
+import { getCoverUrl } from "@/utils/productCover";
 
 const NAV_LINKS = [
   { label: "Beranda", href: ROUTES.home },
@@ -222,7 +223,7 @@ export function Navbar() {
               ) : (
                 <>
                   {suggestions.map((product) => {
-                    const cover = product.images[0]?.imageUrl;
+                    const cover = getCoverUrl(product.images) ?? undefined;
                     return (
                       <Link
                         key={product.id}

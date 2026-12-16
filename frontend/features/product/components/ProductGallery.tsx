@@ -4,6 +4,7 @@ import { Shirt } from "lucide-react";
 import { ProductImage } from "@/types/product";
 import { ProductMainPhoto } from "@/features/product/components/ProductMainPhoto";
 import { ROUTES } from "@/constants/routes";
+import { getDisplayGalleryImages, getMainPhoto } from "@/utils/productCover";
 
 interface ProductGalleryProps {
   images: ProductImage[];
@@ -19,8 +20,8 @@ interface ProductGalleryProps {
  * [ Gallery 2 ]  [ Gallery 3 ]
  * ...dan seterusnya.
  *
- * Foto utama SELALU menempati kolom kiri pertama dan berubah saat user memilih
- * warna berbeda (lewat ProductMainPhoto), sementara foto galeri umum (warna = null)
+ * Foto utama SELALU menempati kolom kiri pertama: default-nya Cover Produk pilihan admin, berubah
+ * ke foto warna saat user memilih warna yang punya foto (lewat ProductMainPhoto), sementara foto galeri umum (warna = null)
  * mengisi sisa kolom kanan & baris berikutnya secara berurutan. Semua cell memakai
  * ukuran/aspect-ratio yang sama dengan object-cover supaya gambar tidak pecah/
  * terdistorsi walau resolusi asli tidak terlalu tinggi, dan layout tetap responsive
@@ -31,7 +32,11 @@ interface ProductGalleryProps {
  * Produk" khusus foto tsb.
  */
 export function ProductGallery({ images, productName, productSlug, selectedColor }: ProductGalleryProps) {
-  const galleryImages = images.filter((img) => !img.warna).sort((a, b) => a.sortOrder - b.sortOrder);
+  // Foto utama & galeri memakai aturan yang sama (utils/productCover). Galeri tidak menampilkan ulang foto
+  // yang sudah jadi foto utama (id atau URL sama) dan tidak menampilkan duplikat — hanya menyaring tampilan,
+  // tidak ada baris database yang dihapus.
+  const mainImage = getMainPhoto(images, selectedColor);
+  const galleryImages = getDisplayGalleryImages(images, mainImage);
 
   return (
     <div className="grid grid-cols-2 gap-2">

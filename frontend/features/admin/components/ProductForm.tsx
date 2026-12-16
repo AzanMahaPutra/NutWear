@@ -31,8 +31,6 @@ const productSchema = z.object({
   hargaPromoColor: z.string().optional(),
   promoMulai: z.string().optional(),
   promoSelesai: z.string().optional(),
-  berat: z.coerce.number().min(1, "Berat wajib diisi"),
-  deskripsi: z.string().min(10, "Deskripsi minimal 10 karakter"),
   isNewArrival: z.boolean().optional(),
   // BUG FIX — Produk Rekomendasi: flag terpisah dari New Arrival, dipakai section
   // "Produk Rekomendasi" di Beranda (hanya menampilkan produk dengan nilai true).
@@ -70,8 +68,6 @@ function getInitialValues(initialData?: Product): Partial<ProductFormValues> {
       hargaPromoColor: "#dc2626",
       promoMulai: "",
       promoSelesai: "",
-      berat: undefined,
-      deskripsi: "",
       isNewArrival: false,
       isRecommended: false,
       genders: ["uniseks"],
@@ -89,8 +85,6 @@ function getInitialValues(initialData?: Product): Partial<ProductFormValues> {
     hargaPromoColor: initialData.hargaPromoColor ?? "#dc2626",
     promoMulai: initialData.promoMulai ?? "",
     promoSelesai: initialData.promoSelesai ?? "",
-    berat: initialData.berat,
-    deskripsi: initialData.deskripsi,
     isNewArrival: initialData.isNewArrival ?? false,
     isRecommended: initialData.isRecommended ?? false,
     genders: initialData.genders && initialData.genders.length > 0 ? initialData.genders : ["uniseks"],
@@ -376,38 +370,17 @@ export function ProductForm({ initialData, onSuccess }: ProductFormProps) {
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <FormInput
-              label="Berat (gram)"
-              type="number"
-              placeholder="220"
-              {...register("berat")}
-              error={errors.berat?.message}
-            />
-
             <label className="flex h-[52px] w-full cursor-pointer items-center gap-2.5 rounded-lg border border-neutral-200 bg-neutral-50 px-4 py-3.5 text-sm font-semibold text-neutral-800">
               <input type="checkbox" {...register("isNewArrival")} className="h-4 w-4 shrink-0 rounded border-neutral-300" />
               Tandai sebagai New Arrival
             </label>
-          </div>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             {/* BUG FIX — Produk Rekomendasi: flag terpisah dari New Arrival, dipakai
                 section "Produk Rekomendasi" di Beranda. */}
             <label className="flex h-[52px] w-full cursor-pointer items-center gap-2.5 rounded-lg border border-neutral-200 bg-neutral-50 px-4 py-3.5 text-sm font-semibold text-neutral-800">
               <input type="checkbox" {...register("isRecommended")} className="h-4 w-4 shrink-0 rounded border-neutral-300" />
               Tandai sebagai Produk Rekomendasi
             </label>
-          </div>
-
-          <div className="w-full">
-            <label className="mb-1 block text-sm font-semibold text-neutral-800">Deskripsi</label>
-            <textarea
-              {...register("deskripsi")}
-              rows={4}
-              className="w-full rounded-lg border border-neutral-200 bg-neutral-50 p-3 text-sm outline-none focus:border-neutral-900"
-              placeholder="Deskripsi produk"
-            />
-            {errors.deskripsi && <p className="mt-1 text-xs text-red-500">{errors.deskripsi.message}</p>}
           </div>
         </Section>
 

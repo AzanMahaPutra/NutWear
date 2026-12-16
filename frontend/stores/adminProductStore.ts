@@ -14,8 +14,6 @@ interface AdminProductState {
     hargaPromoColor?: string;
     promoMulai?: string | null;
     promoSelesai?: string | null;
-    berat: number;
-    deskripsi: string;
     isNewArrival?: boolean;
     isRecommended?: boolean;
     genders: ("pria" | "wanita" | "uniseks")[];

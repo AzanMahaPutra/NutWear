@@ -276,7 +276,6 @@ describe("ProductForm — submit setelah search & edit varian", () => {
     hargaPromoColor: "#dc2626",
     promoMulai: null,
     promoSelesai: null,
-    berat: 220,
     deskripsi: "Deskripsi kaos polos yang cukup panjang",
     isNewArrival: false,
     isRecommended: false,
@@ -322,7 +321,9 @@ describe("ProductForm — submit setelah search & edit varian", () => {
     // Payload produk tidak memuat `variants` (struktur payload tidak berubah).
     const payload = h.update.mock.calls[0][1] as Record<string, unknown>;
     expect(payload).not.toHaveProperty("variants");
-    expect(payload).toMatchObject({ namaProduk: "Kaos Polos", categoryId: PRODUCT.kategoriId, harga: 100000, berat: 220 });
+    expect(payload).toMatchObject({ namaProduk: "Kaos Polos", categoryId: PRODUCT.kategoriId, harga: 100000 });
+    expect(payload).not.toHaveProperty("berat");
+    expect(payload).not.toHaveProperty("deskripsi");
 
     // Seluruh 5 varian (termasuk yang sedang tersaring & yang diedit) masih ada.
     await user.clear(searchBox());

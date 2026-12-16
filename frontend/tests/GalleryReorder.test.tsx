@@ -46,7 +46,6 @@ const productFrom = (images: ProductImage[]) =>
     hargaPromoColor: "#dc2626",
     promoMulai: null,
     promoSelesai: null,
-    berat: 220,
     deskripsi: "Deskripsi kaos polos yang cukup panjang",
     isNewArrival: false,
     isRecommended: false,
@@ -134,10 +133,11 @@ describe("utils/galleryOrder", () => {
 });
 
 describe("ProductPhotoManager — tombol urutan & tampilan", () => {
-  it("menampilkan urutan tersimpan, badge Cover di foto pertama, foto warna tidak ikut galeri", () => {
+  it("menampilkan urutan tersimpan, TANPA badge/kontrol Cover di galeri, foto warna tidak ikut galeri", () => {
     render(<ProductPhotoManager productId={PID} variants={serverProduct().variants} initialImages={serverProduct().images} />);
     expect(shownIds()).toEqual(["A", "B", "C", "D"]);
-    expect(screen.getByText("Cover")).toBeInTheDocument();
+    expect(screen.queryByText("Cover")).not.toBeInTheDocument();
+    expect(within(document.querySelector('[data-gallery-item="A"]') as HTMLElement).queryByText(/cover/i)).toBeNull();
     expect(document.querySelector('[data-gallery-item="COLOR-BLUE"]')).toBeNull();
   });
 
@@ -246,7 +246,7 @@ describe("ProductForm — simpan urutan galeri", () => {
     expect(server.find((x) => x.id === "COLOR-BLUE")!.sortOrder).toBe(0);
   });
 
-  it("membuka kembali produk: urutan tersimpan tampil benar (dan cover = foto pertama)", async () => {
+  it("membuka kembali produk: urutan tersimpan tampil benar (foto pertama galeri BUKAN cover)", async () => {
     const first = await renderForm();
     await first.user.click(moveLeft(4)); // A B D C
     await first.user.click(moveLeft(3)); // A D B C
@@ -261,7 +261,7 @@ describe("ProductForm — simpan urutan galeri", () => {
     render(<ProductForm initialData={reopened} onSuccess={vi.fn()} />);
     await screen.findByText("Galeri Produk");
     await waitFor(() => expect(shownIds()).toEqual(["D", "A", "B", "C"]));
-    expect(within(document.querySelector('[data-gallery-item="D"]') as HTMLElement).getByText("Cover")).toBeInTheDocument();
+    expect(within(document.querySelector('[data-gallery-item="D"]') as HTMLElement).queryByText(/cover/i)).toBeNull();
   });
 
   it("awal -> akhir lalu akhir -> awal", async () => {
@@ -406,7 +406,7 @@ describe("ProductForm — simpan urutan galeri", () => {
     expect(h.reorderGalleryImages).not.toHaveBeenCalled();
   });
 
-  it("store daftar produk ikut menerima urutan baru (cover kartu = foto pertama)", async () => {
+  it("store daftar produk ikut menerima urutan baru", async () => {
     const { user, onSuccess } = await renderForm();
     await user.click(moveLeft(4));
     await user.click(moveLeft(3));

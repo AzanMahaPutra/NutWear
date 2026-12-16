@@ -8,6 +8,7 @@ import { RelatedProducts } from "@/features/product/components/RelatedProducts";
 import { productService } from "@/services/productService";
 import { reviewService } from "@/services/reviewService";
 import { enrichProduct } from "@/utils/enrichProduct";
+import { getCoverUrl } from "@/utils/productCover";
 
 interface ProductDetailPageProps {
   params: Promise<{ slug: string }>;
@@ -29,7 +30,7 @@ export async function generateMetadata({ params }: ProductDetailPageProps): Prom
   const product = await safeGetProductBySlug(slug);
   if (!product) return { title: "Produk tidak ditemukan" };
 
-  const cover = product.images[0]?.imageUrl;
+  const cover = getCoverUrl(product.images) ?? undefined;
 
   return {
     title: product.namaProduk,
