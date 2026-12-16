@@ -8,6 +8,7 @@ import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useToastStore } from "@/stores/toastStore";
 import { getApiErrorMessage } from "@/lib/apiTypes";
 import { formatCurrency } from "@/utils/formatCurrency";
+import { getCoverUrl } from "@/utils/productCover";
 
 interface GalleryPairingEditorProps {
   imageId: string;
@@ -181,9 +182,10 @@ export function GalleryPairingEditor({ imageId, currentProductId, initialHasPair
                                 onClick={() => handleAdd(r.id)}
                                 className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs hover:bg-neutral-50 disabled:opacity-60"
                               >
-                                {r.images[0] && (
+                                {getCoverUrl(r.images) && (
+                                  // Phase 2.1 — thumbnail hasil pencarian = Cover Produk (bukan foto galeri pertama).
                                   // eslint-disable-next-line @next/next/no-img-element
-                                  <img src={r.images[0].imageUrl} alt={r.namaProduk} className="h-7 w-7 rounded object-cover" />
+                                  <img src={getCoverUrl(r.images)!} alt={r.namaProduk} className="h-7 w-7 rounded object-cover" />
                                 )}
                                 <span className="flex-1">
                                   <span className="block font-medium text-neutral-800">{r.namaProduk}</span>
